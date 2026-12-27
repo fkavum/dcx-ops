@@ -1,0 +1,27 @@
+# local config (real hosts, databases, keys) — copy config/example.config.json to create it
+config/local.config.json
+config/*.local.json
+# older versions of the local config, kept when the page changes it
+config/backups/
+config/*.part
+
+# runtime data: job history, dumps
+.data/
+
+# backend
+bin/
+obj/
+TestResults/
+*.user
+.vs/
+.idea/
+
+# client build output is generated into the backend
+dcx-ops-web/Src/Main/wwwroot/
+
+# client
+node_modules/
+dist/
+*.tsbuildinfo
+
+.DS_Store

@@ -1,0 +1,15 @@
+using Main.Bootstrapper;
+using Main.Core.Streams;
+
+namespace Main.Features.Jobs;
+
+public sealed class JobsModule : IFeatureModule
+{
+    public void AddServices(IServiceCollection services, IHostEnvironment environment)
+    {
+        services.AddSingleton<JobService>();
+        services.AddSingleton<IJobService>(provider => provider.GetRequiredService<JobService>());
+        services.AddSingleton<IStreamProvider>(provider => provider.GetRequiredService<JobService>());
+        services.AddHostedService(provider => provider.GetRequiredService<JobService>());
+    }
+}

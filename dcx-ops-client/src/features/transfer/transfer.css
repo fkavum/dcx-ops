@@ -1,0 +1,32 @@
+.json-box {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default);
+  color: var(--mantine-color-text);
+  font: 11px/1.45 var(--mantine-font-family-monospace);
+  resize: vertical;
+}
+
+.json-box:focus {
+  border-color: var(--mantine-primary-color-filled);
+  outline: none;
+}
+
+.drop-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  border: 1px dashed var(--mantine-color-dimmed);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.drop-zone.over {
+  border-color: var(--mantine-primary-color-filled);
+  background: var(--mantine-primary-color-light);
+}

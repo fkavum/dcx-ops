@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# ssh, scp and git with the key and config that belong to DCX Ops. The web app does not have to run.
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+usage: dcx <command> [arguments]
+
+  dcx ssh <host> [command]      ssh, e.g. dcx ssh build-box
+  dcx scp <from> <to>           scp, e.g. dcx scp build-box:app.ipa .
+  dcx git <arguments>           git, for remotes like git@github.com-me:owner/repo.git
+  dcx git-setup                 print the command that makes plain git in a repo use the app's key
+  dcx hosts                     list the hosts
+
+environment:
+  DCX_SSH_DIR   the app's ssh folder, when "ssh.dir" in the config is not ~/.dcx-ops/ssh
+USAGE
+}
+
+DIR="${DCX_SSH_DIR:-$HOME/.dcx-ops/ssh}"
+case "$DIR" in
+  /* | [A-Za-z]:*) ;;
+  *) DIR="$PWD/$DIR" ;;
+esac
+CONFIG="$DIR/config"
+
+COMMAND="${1:-help}"
+[ "$#" = 0 ] || shift
+
+case "$COMMAND" in
+  help | -h | --help) usage; exit 0 ;;
+  ssh | scp | git | git-setup | hosts) ;;
+  *) echo "dcx: unknown command: $COMMAND" >&2; usage >&2; exit 2 ;;
+esac
+
+if [ ! -f "$CONFIG" ]; then
+  echo "dcx: $CONFIG does not exist. Set it up in DCX Ops, General / Hosts / SSH, or set DCX_SSH_DIR." >&2
+  exit 1
+fi
+
+# git runs this through a shell, hence the quotes
+SSH_COMMAND="ssh -F '${CONFIG//\'/\'\\\'\'}'"
+
+case "$COMMAND" in
+  ssh | scp) exec "$COMMAND" -F "$CONFIG" "$@" ;;
+  git) GIT_SSH_COMMAND="$SSH_COMMAND" exec git "$@" ;;
+  git-setup) echo "git config core.sshCommand \"$SSH_COMMAND\"" ;;
+  hosts) awk '$1 == "Host" && $2 != "*" { alias = $2 } $1 == "HostName" { print alias "\t" $2 }' "$CONFIG" ;;
+esac

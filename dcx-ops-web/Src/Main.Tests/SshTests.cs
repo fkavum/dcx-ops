@@ -1,0 +1,520 @@
+using Main.Core.Common;
+using Main.Core.Config;
+using Main.Core.Processes;
+using Main.Features.Ssh;
+using Main.Features.Ssh.Contracts;
+
+namespace Main.Tests;
+
+public sealed class SshTests : IDisposable
+{
+    private const string SampleData = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"; // GitHub's public host key
+
+    private readonly TestApp _app = new();
+    private readonly SshCommandBuilder _commands;
+    private readonly SshFolder _folder;
+    private readonly SshSetupService _setup;
+    private readonly SshKeyService _keys;
+    private readonly SshHostSettings _hosts;
+
+    public SshTests()
+    {
+        _commands = new SshCommandBuilder(_app.Config);
+        _folder = new SshFolder(_app.Config);
+        _keys = new SshKeyService(_folder, _app.Config, _app.Runner);
+        _hosts = new SshHostSettings(_app.Config, _folder);
+        _setup = new SshSetupService(_app.Config, _folder, _app.Runner, _app.Tools, _commands, _app.Paths);
+        WriteHosts("""
+            { "name": "local", "kind": "local" },
+            { "name": "box", "sshAlias": "build-box", "address": "box.example.com", "port": 2222, "user": "me" },
+            { "name": "prod", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME" },
+            { "name": "github", "kind": "git", "sshAlias": "github.com-me", "address": "github.com", "user": "git" }
+            """);
+    }
+
+    private string Dir => _app.PathOf("my ssh");
+    private SshHome Home => new(Dir);
+
+    public void Dispose() => _app.Dispose();
+
+    private void WriteHosts(string hosts) => _app.WriteConfig($$"""{ "ssh": { "dir": "{{Dir}}" }, "hosts": [ {{hosts}} ] }""");
+
+    [Fact]
+    public void Commands_AreExact()
+    {
+        ProcessSpec local = _commands.BuildCommand("local", "echo 'a b' | wc -c");
+        Assert.Equal("bash", local.Program);
+        Assert.Equal(["-c", "echo 'a b' | wc -c"], local.Args);
+        Assert.Equal(local.Args, _commands.BuildCommand(null, "echo 'a b' | wc -c").Args);
+
+        Assert.False(Directory.Exists(Dir));
+        _app.FakeSshDir("my ssh");
+        ProcessSpec remote = _commands.BuildCommand("box", "echo 'a b' \"$HOME\"");
+        Assert.Equal("ssh", remote.Program);
+        Assert.Equal(
+            ["-F", Path.Combine(Dir, "config"), "-o", "BatchMode=yes", "build-box",
+                """PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" bash -c 'echo '\''a b'\'' "$HOME"'"""],
+            remote.Args);
+
+        Assert.True(_commands.IsLocal(""));
+        Assert.True(_commands.IsLocal("local"));
+        Assert.False(_commands.IsLocal("box"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("config")]
+    [InlineData("id_dcx_ops")]
+    public void Commands_BeforeTheSetup_SayWhereToDoIt(string? onlyFile)
+    {
+        if (onlyFile != null)
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(Path.Combine(Dir, onlyFile), "");
+        }
+
+        Assert.Contains("General / Hosts / SSH", Assert.Throws<ApiException>(() => _commands.BuildCommand("box", "true")).Message);
+    }
+
+    [Theory]
+    [InlineData("nope", "not in the config")]
+    [InlineData("prod", "address is not set")]
+    [InlineData("github", "git server")]
+    public void Commands_ForUnusableHosts_SayWhy(string host, string message) =>
+        Assert.Contains(message, Assert.Throws<ApiException>(() => _commands.BuildCommand(host, "true")).Message);
+
+    /// <summary>ssh gives its last argument to a login shell; "sh -c" stands in for it here.</summary>
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("it's \"quoted\" $HOME `id` $(id) \\ * ; & | # ! %")]
+    [InlineData("two\nlines\tand tab")]
+    [InlineData("'")]
+    [InlineData("")]
+    public async Task Values_SurviveTheTripThroughBothShells(string value)
+    {
+        _app.FakeSshDir("my ssh");
+        string remoteText = _commands.BuildCommand("box", $"printf %s {Shell.Quote(value)}").Args[^1];
+        CapturedResult result = await _app.Runner.CaptureAsync(new ProcessSpec("/bin/sh", "-c", remoteText), TimeSpan.FromSeconds(10));
+        Assert.Equal(value, result.StdOut);
+    }
+
+    [Fact]
+    public void ShellQuoting()
+    {
+        Assert.Equal("'it'\\''s'", Shell.Quote("it's"));
+        Assert.Equal("~/'my builds/a.sh'", Shell.QuotePath("~/my builds/a.sh"));
+        Assert.Equal("'/opt/~/x'", Shell.QuotePath("/opt/~/x"));
+        Assert.Equal("'docker' 'logs' 'a b'", Shell.Join("docker", "logs", "a b"));
+    }
+
+    [Fact]
+    public void Config_IsExact()
+    {
+        _app.FakeSshDir("my ssh");
+        AppConfig config = _app.Config.Current.Config;
+        config.FindHost("github")!.Key = "work";
+        string expected = $"""
+            # Written by DCX Ops from "hosts" in its config file. Changes made here are overwritten.
+
+            Host build-box
+                HostName box.example.com
+                Port 2222
+                User me
+                IdentityFile "{Dir}/id_dcx_ops"
+
+            Host github.com-me
+                HostName github.com
+                Port 22
+                User git
+                IdentityFile "{Dir}/work"
+
+            Host * !build-box !github.com-me
+                IdentityFile "{Dir}/id_dcx_ops"
+
+            Host *
+                IdentitiesOnly yes
+                IdentityAgent none
+                UserKnownHostsFile "{Dir}/known_hosts"
+                StrictHostKeyChecking yes
+                UpdateHostKeys no
+                ConnectTimeout 10
+                ServerAliveInterval 30
+                ServerAliveCountMax 4
+                IgnoreUnknown WarnWeakCrypto
+                WarnWeakCrypto no
+
+            """;
+        Assert.Equal(expected.ReplaceLineEndings("\n"), SshConfigText.Generate(config, Home));
+    }
+
+    [Theory]
+    [InlineData("a b", "h.example.com", "me")]
+    [InlineData("*", "h.example.com", "me")]
+    [InlineData("-oProxyCommand=id", "h.example.com", "me")]
+    [InlineData("a", "h.example.com\\n ProxyCommand id", "me")]
+    [InlineData("a", "-oProxyCommand=id", "me")]
+    [InlineData("a", "h.example.com", "me\\nHost *")]
+    public void Config_LeavesOutValuesThatWouldBeMoreThanAValue(string alias, string address, string user)
+    {
+        WriteHosts($$"""{ "name": "x", "sshAlias": "{{alias}}", "address": "{{address}}", "user": "{{user}}" }""");
+        Assert.DoesNotContain("HostName", SshConfigText.Generate(_app.Config.Current.Config, Home));
+        Assert.Throws<ApiException>(() => _commands.BuildCommand("x", "true"));
+    }
+
+    /// <summary>The real ssh reads the file as it was meant.</summary>
+    [Fact]
+    public async Task Config_IsUnderstoodBySsh()
+    {
+        await _keys.GenerateAsync("one");
+        await _keys.GenerateAsync("two");
+        await _hosts.SaveAsync("github", Form("github") with { Kind = EHostKind.Git, SshAlias = "github.com-me", Address = "github.com", User = "git", Key = "two" });
+        await _folder.WriteConfigAsync();
+        string[] lines = await AskAsync("build-box");
+        Assert.Contains("hostname box.example.com", lines);
+        Assert.Contains("port 2222", lines);
+        Assert.Contains("identitiesonly yes", lines);
+        Assert.Contains($"userknownhostsfile {Home.KnownHostsFile}", lines);
+
+        // Exactly one key each: ssh would offer every IdentityFile that applies.
+        Assert.Equal([$"identityfile {Home.KeyFile("one")}"], lines.Where(IsKey));
+        Assert.Equal([$"identityfile {Home.KeyFile("two")}"], (await AskAsync("github.com-me")).Where(IsKey));
+        Assert.Equal([$"identityfile {Home.KeyFile("one")}"], (await AskAsync("me@elsewhere.example.com")).Where(IsKey));
+
+        static bool IsKey(string line) => line.StartsWith("identityfile ");
+    }
+
+    [Fact]
+    public async Task WithoutAKey_SshIsNotLeftToUseThePcsOwn()
+    {
+        await _folder.WriteConfigAsync();
+        Assert.Equal(["identityfile none"], (await AskAsync("build-box")).Where(line => line.StartsWith("identityfile")));
+    }
+
+    [Fact]
+    public async Task Keys_AreCreatedPrivate_WithNamesOfTheirOwn()
+    {
+        await _keys.GenerateAsync("mini");
+        await _keys.GenerateAsync("servers");
+        SshStatus status = _setup.GetStatus();
+
+        Assert.Equal(["mini", "servers"], status.Keys.Select(key => key.Name));
+        Assert.Equal([true, false], status.Keys.Select(key => key.IsDefault)); // the first one stays it
+        Assert.Equal(["box", "prod", "github"], status.Keys[0].UsedBy);
+        Assert.StartsWith("ssh-ed25519 ", status.Keys[0].PublicKey);
+        Assert.NotEqual(status.Keys[0].Fingerprint, status.Keys[1].Fingerprint);
+        Assert.True(status.ConfigUpToDate);
+        Assert.Empty(status.Exposed);
+        AssertMode(Dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        AssertMode(Home.KeyFile("mini"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        AssertMode(Home.ConfigFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        CapturedResult shown = await _app.Runner.CaptureAsync(new ProcessSpec("ssh-keygen", "-l", "-f", Home.PublicKeyFile("mini")), TimeSpan.FromSeconds(10));
+        Assert.Contains(status.Keys[0].Fingerprint, shown.StdOut);
+    }
+
+    [Theory]
+    [InlineData("", 400)]
+    [InlineData("../x", 400)]
+    [InlineData("a.pub", 400)]
+    [InlineData("-x", 400)]
+    [InlineData("Config", 400)]
+    [InlineData("known_hosts", 400)]
+    [InlineData("NUL", 400)]
+    [InlineData("MINI", 409)]
+    public async Task KeyNames_ThatCannotBeUsed_AreRefused(string name, int status)
+    {
+        await _keys.GenerateAsync("mini");
+        Assert.Equal(status, (await Assert.ThrowsAsync<ApiException>(() => _keys.GenerateAsync(name))).Status);
+        Assert.Equal(["mini"], Home.KeyNames());
+    }
+
+    /// <summary>The folder as the version with a single key left it.</summary>
+    [Fact]
+    public async Task TheSingleKeyOfBefore_IsAKeyLikeAnyOther()
+    {
+        Directory.CreateDirectory(Dir);
+        await RunKeygenAsync("-t", "ed25519", "-N", "", "-f", Path.Combine(Dir, "id_dcx_ops"));
+        byte[] before = File.ReadAllBytes(Path.Combine(Dir, "id_dcx_ops"));
+
+        SshKeyInfo key = Assert.Single(_setup.GetStatus().Keys);
+        Assert.Equal(("id_dcx_ops", true), (key.Name, key.IsDefault));
+
+        await _keys.GenerateAsync("another");
+        Assert.Equal("id_dcx_ops", _setup.GetStatus().Keys.Single(item => item.IsDefault).Name);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(Dir, "id_dcx_ops")));
+        Assert.Contains($"IdentityFile \"{Home.KeyFile("id_dcx_ops")}\"", File.ReadAllText(Home.ConfigFile));
+    }
+
+    [Fact]
+    public async Task RenamedKey_IsFollowedByItsHosts_AndStaysTheDefault()
+    {
+        await _keys.GenerateAsync("one");
+        await _keys.GenerateAsync("two");
+        await _hosts.SaveAsync("box", Form("box") with { SshAlias = "build-box", Address = "box.example.com", Port = 2222, User = "me", Key = "two" });
+        string fingerprint = _setup.GetStatus().Keys[1].Fingerprint;
+
+        await _keys.RenameAsync("two", "mini");
+        await _keys.RenameAsync("one", "servers");
+        SshStatus status = _setup.GetStatus();
+
+        Assert.Equal(["mini", "servers"], status.Keys.Select(key => key.Name));
+        Assert.Equal(fingerprint, status.Keys[0].Fingerprint);
+        Assert.Equal(["box"], status.Keys[0].UsedBy);
+        Assert.True(status.Keys[1].IsDefault);
+        Assert.True(status.ConfigUpToDate);
+        Assert.Contains($"IdentityFile \"{Home.KeyFile("mini")}\"", File.ReadAllText(Home.ConfigFile));
+        Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => _keys.RenameAsync("mini", "servers"))).Status);
+    }
+
+    [Fact]
+    public async Task Delete_IsRefusedWhileAHostUsesTheKey()
+    {
+        await _keys.GenerateAsync("one");
+        await _keys.GenerateAsync("two");
+        ApiException e = await Assert.ThrowsAsync<ApiException>(() => _keys.DeleteAsync("one"));
+        Assert.Equal(409, e.Status);
+        Assert.Contains("box, prod, github", e.Message);
+
+        await _keys.SetDefaultAsync("two");
+        await _keys.DeleteAsync("one");
+        Assert.Equal(["two"], Home.KeyNames());
+        Assert.False(File.Exists(Home.KeyFile("one")));
+    }
+
+    [Fact]
+    public async Task Export_CopiesTheExactFiles_AndAsksBeforeOverwriting()
+    {
+        await _keys.GenerateAsync("mini");
+        string target = Directory.CreateDirectory(_app.PathOf("usb stick")).FullName;
+
+        Assert.Equal([Path.Combine(target, "mini.pub")], _keys.Export("mini", new ExportKeyRequest(target, false, false)).Files);
+        Assert.False(File.Exists(Path.Combine(target, "mini")));
+        Assert.Equal(409, Assert.Throws<ApiException>(() => _keys.Export("mini", new ExportKeyRequest(target, true, false))).Status);
+        Assert.False(File.Exists(Path.Combine(target, "mini")));
+
+        _keys.Export("mini", new ExportKeyRequest(target, true, true));
+        Assert.Equal(File.ReadAllBytes(Home.KeyFile("mini")), File.ReadAllBytes(Path.Combine(target, "mini")));
+        Assert.Equal(File.ReadAllBytes(Home.PublicKeyFile("mini")), File.ReadAllBytes(Path.Combine(target, "mini.pub")));
+        AssertMode(Path.Combine(target, "mini"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _keys.Export("mini", new ExportKeyRequest(_app.PathOf("nope"), true, false))).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _keys.Export("mini", new ExportKeyRequest(Dir, true, true))).Status);
+    }
+
+    [Fact]
+    public async Task Hosts_AreAdded_Renamed_AndRemoved_AndTheSshConfigFollows()
+    {
+        _app.WriteConfig($$"""
+            {
+              // my hosts
+              "ssh": { "dir": "{{Dir}}" },
+              "hosts": [ { "name": "local", "kind": "local" }, { "name": "box", "address": "a.example.com", "user": "me", "later": 1 } ],
+              "projects": [ { "id": "p", /* keep */ "scripts": [ { "id": "s", "host": "box", "path": "/x.sh" } ] } ]
+            }
+            """);
+        await _hosts.SaveAsync(null, Form("new") with { Address = "n.example.com", User = "root", ProjectsRoot = "~/projects" });
+        Assert.Contains("HostName n.example.com", File.ReadAllText(Home.ConfigFile));
+
+        await _hosts.SaveAsync("box", Form("mini") with { Address = "b.example.com", User = "me" });
+        string text = File.ReadAllText(_app.Paths.ConfigFile);
+        Assert.Contains("// my hosts", text);
+        Assert.Contains("/* keep */", text);
+        Assert.Contains("\"later\": 1", text);
+        Assert.Equal("mini", _app.Config.Current.Config.Projects[0].Scripts[0].Host);
+        Assert.Contains("Host mini\n    HostName b.example.com", File.ReadAllText(Home.ConfigFile));
+
+        ApiException used = await Assert.ThrowsAsync<ApiException>(() => _hosts.RemoveAsync("mini"));
+        Assert.Contains("projects/p/scripts/s", used.Message);
+        await _hosts.RemoveAsync("new");
+        Assert.Equal(["local", "mini"], _app.Config.Current.Config.Hosts.Select(host => host.Name));
+        Assert.DoesNotContain("n.example.com", File.ReadAllText(Home.ConfigFile));
+    }
+
+    [Fact]
+    public async Task Hosts_WithUnusableValues_AreRefused_AndNothingIsWritten()
+    {
+        string before = File.ReadAllText(_app.Paths.ConfigFile);
+        HostForm good = Form("new") with { Address = "n.example.com", User = "root" };
+        foreach ((HostForm form, string message) in new[]
+                 {
+                     (good with { Name = " " }, "name"),
+                     (good with { Name = "box" }, "already a host"),
+                     (good with { Address = null }, "address"),
+                     (good with { User = "a b" }, "not allowed"),
+                     (good with { Port = 70000 }, "port"),
+                     (good with { SshAlias = "build-box" }, "already used"),
+                     (good with { Key = "nope" }, "no key"),
+                     (good with { Key = "../x" }, "letters"),
+                     (good with { ProjectsRoot = "projects" }, "start with"),
+                     (good with { Kind = EHostKind.Local }, "This PC"),
+                 })
+        {
+            Assert.Contains(message, (await Assert.ThrowsAsync<ApiException>(() => _hosts.SaveAsync(null, form))).Message);
+        }
+
+        await Assert.ThrowsAsync<ApiException>(() => _hosts.SaveAsync("local", good));
+        await Assert.ThrowsAsync<ApiException>(() => _hosts.RemoveAsync("nope"));
+        Assert.Equal(before, File.ReadAllText(_app.Paths.ConfigFile));
+    }
+
+    [Fact]
+    public async Task ABrokenConfigFile_StopsEveryChange()
+    {
+        _app.WriteConfig("{ broken");
+        Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => _folder.WriteConfigAsync())).Status);
+        Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => _keys.GenerateAsync("x"))).Status);
+        Assert.Equal("{ broken", File.ReadAllText(_app.Paths.ConfigFile));
+    }
+
+    [Fact]
+    public async Task ExposedFiles_AreFound_AndCorrected()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        await _keys.GenerateAsync("mini");
+        File.SetUnixFileMode(Home.KeyFile("mini"), UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        Assert.Equal([Home.KeyFile("mini")], _setup.GetStatus().Exposed);
+
+        await _folder.WriteConfigAsync();
+        Assert.Empty(_setup.GetStatus().Exposed);
+    }
+
+    [Fact]
+    public async Task Import_TakesAKeyWithoutPassphrase_AndRefusesOthers()
+    {
+        string plain = _app.PathOf("plain"), locked = _app.PathOf("locked"), text = _app.PathOf("text");
+        await RunKeygenAsync("-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", plain);
+        await RunKeygenAsync("-t", "ed25519", "-N", "secret", "-f", locked);
+        File.WriteAllText(text, "hello");
+        File.WriteAllText(plain, File.ReadAllText(plain).Replace("\n", "\r\n")); // came by way of Windows
+
+        Assert.Contains("passphrase", await RefusalAsync(new("k", null, locked, null, null)));
+        Assert.Contains("without .pub", await RefusalAsync(new("k", null, plain + ".pub", null, null)));
+        Assert.Contains("not a private key", await RefusalAsync(new("k", null, text, null, null)));
+        Assert.Contains("no file", await RefusalAsync(new("k", null, _app.PathOf("nope"), null, null)));
+        Assert.Contains("missing", await RefusalAsync(new("k", null, null, File.ReadAllText(plain + ".pub"), null)));
+        Assert.Contains("do not belong together", await RefusalAsync(new("k", null, plain, null, locked + ".pub")));
+        Assert.Contains("not one line", await RefusalAsync(new("k", null, plain, "hello", null)));
+        Assert.Empty(_setup.GetStatus().Keys);
+
+        await _keys.ImportAsync(new("from-path", null, plain, null, null));
+        await _keys.ImportAsync(new("pasted", File.ReadAllText(plain).Trim(), null, $"{File.ReadAllText(plain + ".pub").Trim()} my comment\r\n", null));
+        IReadOnlyList<SshKeyInfo> keys = _setup.GetStatus().Keys;
+        string fingerprint = PublicKey.Parse(File.ReadAllText(plain + ".pub"))!.Fingerprint;
+        Assert.All(keys, key => Assert.Equal(fingerprint, key.Fingerprint));
+        Assert.EndsWith("my comment", keys[1].PublicKey);
+        AssertMode(Home.KeyFile("pasted"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Assert.DoesNotContain(Directory.GetFiles(Dir), file => file.Contains(".new"));
+
+        async Task<string> RefusalAsync(AddKeyRequest request) => (await Assert.ThrowsAsync<ApiException>(() => _keys.ImportAsync(request))).Message;
+    }
+
+    [Fact]
+    public async Task ThePcsOwnSshFolder_IsRefused()
+    {
+        _app.WriteConfig("""{ "ssh": { "dir": "~/.ssh" } }""");
+        Assert.Contains("belongs to this PC", _setup.GetStatus().Error);
+        await Assert.ThrowsAsync<ApiException>(() => _folder.WriteConfigAsync());
+    }
+
+    [Fact]
+    public async Task Trust_NeedsTheKeysOfAScan()
+    {
+        await Assert.ThrowsAsync<ApiException>(() => _setup.TrustAsync("box", ["SHA256:made-up"]));
+        Assert.False(File.Exists(Home.KnownHostsFile));
+    }
+
+    [Fact]
+    public void KnownHosts_ReplacesOnlyTheHost()
+    {
+        var key = new PublicKey("ssh-ed25519", SampleData);
+        Assert.Equal("SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU", key.Fingerprint);
+
+        string text = HostKeys.Replace("", "[a.example.com]:2222", [key]);
+        text = HostKeys.Replace(text, "b.example.com", [new PublicKey("ssh-rsa", SampleData), key]);
+        text = HostKeys.Replace(text, "b.example.com", [key]);
+
+        Assert.Equal($"[a.example.com]:2222 ssh-ed25519 {SampleData}\nb.example.com ssh-ed25519 {SampleData}\n", text);
+        Assert.Equal([key], HostKeys.Find(text, "[a.example.com]:2222"));
+        Assert.Empty(HostKeys.Find(text, "a.example.com"));
+    }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("ssh-rsa OTHER x\n", "ssh-rsa OTHER x\n")]
+    [InlineData("ssh-rsa OTHER x", "ssh-rsa OTHER x\n")]
+    public async Task InstallScript_AddsTheKeyOnce(string? before, string kept)
+    {
+        string home = _app.PathOf("home"), file = Path.Combine(home, ".ssh", "authorized_keys");
+        Directory.CreateDirectory(home);
+        if (before != null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, before);
+        }
+
+        string script = InstallScript.For(new PublicKey("ssh-ed25519", SampleData), "dcx-ops@pc");
+        Assert.Equal("key installed", await RunAsync());
+        Assert.Equal("key was already installed", await RunAsync());
+        Assert.Equal($"{kept}ssh-ed25519 {SampleData} dcx-ops@pc\n", File.ReadAllText(file));
+
+        async Task<string> RunAsync()
+        {
+            var spec = new ProcessSpec("/bin/sh", "-c", script) { Env = new Dictionary<string, string?> { ["HOME"] = home } };
+            CapturedResult result = await _app.Runner.CaptureAsync(spec, TimeSpan.FromSeconds(10));
+            Assert.True(result.Succeeded, result.StdErr);
+            return result.StdOut.Trim();
+        }
+    }
+
+    [Fact]
+    public async Task Dcx_UsesTheAppsConfig()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string dcx = _setup.GetStatus().Dcx.Path;
+        var env = new Dictionary<string, string?> { ["DCX_SSH_DIR"] = Dir };
+        CapturedResult missing = await RunAsync("ssh", "build-box");
+        Assert.Equal(1, missing.ExitCode);
+        Assert.Contains("does not exist", missing.StdErr);
+
+        await _folder.WriteConfigAsync();
+        Assert.Contains("hostname box.example.com", (await RunAsync("ssh", "-G", "build-box")).StdOut);
+        Assert.Equal("build-box\tbox.example.com\ngithub.com-me\tgithub.com\n", (await RunAsync("hosts")).StdOut);
+        Assert.Equal($"git config core.sshCommand \"ssh -F '{Home.ConfigFile}'\"\n", (await RunAsync("git-setup")).StdOut);
+        Assert.Equal($"ssh -F '{Home.ConfigFile}'\n", (await RunAsync("git", "-c", "alias.show-ssh=!echo \"$GIT_SSH_COMMAND\"", "show-ssh")).StdOut);
+        Assert.Equal(2, (await RunAsync("nope")).ExitCode);
+
+        Task<CapturedResult> RunAsync(params string[] args) =>
+            _app.Runner.CaptureAsync(new ProcessSpec("bash", [dcx, ..args]) { Env = env }, TimeSpan.FromSeconds(10));
+    }
+
+    private static HostForm Form(string name) => new(name, EHostKind.Remote, null, null, 0, null, null, null, null);
+
+    private async Task<string[]> AskAsync(string host)
+    {
+        CapturedResult result = await _app.Runner.CaptureAsync(new ProcessSpec("ssh", "-F", Home.ConfigFile, "-G", host), TimeSpan.FromSeconds(10));
+        Assert.True(result.Succeeded, result.StdErr);
+        return result.StdOut.Split('\n');
+    }
+
+    private async Task RunKeygenAsync(params string[] args)
+    {
+        CapturedResult result = await _app.Runner.CaptureAsync(new ProcessSpec("ssh-keygen", ["-q", ..args]), TimeSpan.FromSeconds(30));
+        Assert.True(result.Succeeded, result.StdErr);
+    }
+
+    private static void AssertMode(string path, UnixFileMode mode)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(mode, File.GetUnixFileMode(path));
+        }
+    }
+}

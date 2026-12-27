@@ -1,0 +1,210 @@
+html,
+body,
+#root {
+  height: 100%;
+}
+
+.shell {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 168px minmax(0, 1fr);
+  height: 100%;
+}
+
+.shell-header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.shell-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.shell-tab {
+  padding: 10px 12px 8px;
+  border-bottom: 2px solid transparent;
+  color: var(--mantine-color-dimmed);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.shell-tab:hover {
+  color: var(--mantine-color-text);
+}
+
+.shell-tab.active {
+  border-color: var(--mantine-primary-color-filled);
+  color: var(--mantine-color-text);
+  font-weight: 600;
+}
+
+.shell-menu {
+  overflow-y: auto;
+  padding: 8px;
+  border-right: 1px solid var(--mantine-color-default-border);
+}
+
+.shell-content {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  min-width: 0;
+}
+
+/* A page fills the content area, so that a terminal in it can take the height that is left. */
+.page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.page.fill {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* Not "terminal": xterm gives its own element that class. */
+.terminal-pane {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
+/* Below Mantine's dialogs and menus (200 and up). */
+.terminal-pane.maximized {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  border: 0;
+  border-radius: 0;
+  background: var(--mantine-color-body);
+}
+
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.terminal-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none; /* a double-click fills the window */
+}
+
+.terminal-find {
+  width: 150px;
+}
+
+/* Several panes next to each other: the title matters more. Enter and shift-Enter still go through the matches. */
+@container (max-width: 560px) {
+  .terminal-find {
+    width: 80px;
+  }
+
+  .terminal-find-step {
+    display: none;
+  }
+}
+
+.terminal-screen {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 0 0 8px;
+  background: #16181d;
+}
+
+.status-dot {
+  flex-shrink: 0;
+  vertical-align: -1px;
+}
+
+.status-dot.checking {
+  animation: status-checking 1s ease-in-out infinite alternate;
+}
+
+@keyframes status-checking {
+  to {
+    opacity: 0.3;
+  }
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px;
+  border-radius: var(--mantine-radius-sm);
+  font-size: 12px;
+}
+
+.status-chip:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.status-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  padding: 3px 16px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.status-bar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The bar is as high as a Panel's. */
+.collapsible-group + .collapsible-group {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.collapsible-group-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+}
+
+.collapsible-group-bar:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.collapsible-group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.collapsible-group-body {
+  padding: 2px 12px 10px 30px;
+}

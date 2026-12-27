@@ -1,0 +1,172 @@
+.viewer {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
+/* Reading cannot break anything there, but one should know where one is. */
+.viewer.production {
+  border-top: 3px solid var(--mantine-color-red-filled);
+}
+
+.object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 8px;
+  border-right: 1px solid var(--mantine-color-default-border);
+}
+
+.object-list-items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.object-list-items section + section {
+  margin-top: 10px;
+}
+
+.object-list-item {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--mantine-radius-sm);
+  font-size: 13px;
+}
+
+.object-list-item:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.object-list-item[aria-current='true'] {
+  background: var(--mantine-primary-color-light);
+  color: var(--mantine-primary-color-light-color);
+}
+
+.object-list-item span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.object-list-item small {
+  color: var(--mantine-color-dimmed);
+}
+
+.viewer-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 10px 10px;
+}
+
+.viewer-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding-top: 10px;
+}
+
+.viewer-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.viewer-scroll > * {
+  flex-shrink: 0;
+}
+
+.result-grid {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.result-grid table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 12px;
+}
+
+.result-grid th,
+.result-grid td {
+  max-width: 340px;
+  overflow: hidden;
+  padding: 3px 8px;
+  border-right: 1px solid var(--mantine-color-default-border);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-grid th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--mantine-color-default);
+  font-weight: 600;
+}
+
+.result-grid button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.result-grid .numeric {
+  text-align: right;
+}
+
+.result-grid td {
+  cursor: pointer;
+}
+
+.result-grid tbody tr:hover td {
+  background: var(--mantine-color-default-hover);
+}
+
+.result-grid .row-number {
+  color: var(--mantine-color-dimmed);
+  text-align: right;
+}
+
+.cell-null,
+.cell-empty {
+  color: var(--mantine-color-dimmed);
+  font-size: 11px;
+  font-style: italic;
+}
+
+.cell-null {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--mantine-color-default-hover);
+}
+
+.row-view {
+  display: grid;
+  gap: 8px;
+  max-height: 65vh;
+  overflow: auto;
+}

@@ -1,0 +1,80 @@
+.scripts {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / 240px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+.scripts-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scripts-list nav {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.scripts-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mantine-color-text);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.scripts-item:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.scripts-item.active {
+  background: var(--mantine-primary-color-light);
+  color: var(--mantine-primary-color-light-color);
+}
+
+.scripts-host {
+  color: var(--mantine-color-dimmed);
+  font-size: 11px;
+}
+
+.scripts-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.scripts-main > * {
+  flex-shrink: 0;
+}
+
+.scripts-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scripts-fields,
+.scripts-flags {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 16px;
+}
+
+.scripts-fields {
+  align-items: end;
+}
+
+/* Takes what the form leaves, but stays usable under a long form. */
+.scripts-main > .scripts-output {
+  display: flex;
+  flex: 1 0 360px;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 360px;
+}

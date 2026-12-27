@@ -1,0 +1,80 @@
+using Main.Core.Config;
+using Main.Features.S3;
+
+namespace Main.Features.Status;
+
+/// <summary>Everything in the config that can be checked, in the order it is shown.</summary>
+public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlProbe mysql, LocalProbe local)
+{
+    public IReadOnlyList<StatusCheck> GetChecks()
+    {
+        AppConfig config = configStore.Config;
+        return
+        [
+            ..config.Projects.SelectMany(GetEndpoints),
+            ..config.Hosts.Where(host => host.Kind != EHostKind.Local).Select(host => GetHost(config, host)),
+            ..config.MysqlTargets.Select(target => GetDatabase(config, target)),
+            StatusCheck.For(
+                new StatusItem("s3", EStatusGroup.Storage, "S3", config.S3 == null ? "" : $"{config.S3.Endpoint} · bucket {config.S3.Bucket}")
+                {
+                    // It keeps the dumps, so it belongs to whoever has a database.
+                    Projects = config.S3 == null ? [] : config.Projects.Where(project => project.Databases.Count > 0).Select(project => project.Id).ToList(),
+                },
+                cancellationToken => S3Probe.CheckAsync(config.S3, cancellationToken)),
+            ..config.Projects.Where(project => project.Services.Count > 0).Select(GetServices),
+            StatusCheck.For(new StatusItem("docker", EStatusGroup.Tool, "Docker", "the daemon on this PC"), local.CheckDockerAsync, isLocal: true),
+            new StatusCheck(
+                local.Tools.Select(tool => new StatusItem($"tool/{tool.Name}", EStatusGroup.Tool, tool.Name, tool.Purpose)).ToList(),
+                local.CheckToolsAsync, IsLocal: true),
+        ];
+    }
+
+    private static IEnumerable<StatusCheck> GetEndpoints(ProjectConfig project) =>
+        from environment in project.Environments
+        from endpoint in environment.Endpoints
+        select StatusCheck.For(
+            new StatusItem($"endpoint/{project.Id}/{environment.Name}/{endpoint.Name}", EStatusGroup.Endpoint, endpoint.Name, NetworkProbe.Describe(endpoint))
+            {
+                Projects = [project.Id],
+                Environment = environment.Name,
+            },
+            cancellationToken => environment.Deployed
+                ? NetworkProbe.CheckAsync(endpoint, cancellationToken)
+                : Task.FromResult(new StatusResult(EStatusState.NotConfigured, "Not deployed yet, says the config (\"deployed\": false).")));
+
+    private StatusCheck GetHost(AppConfig config, HostConfig host) => StatusCheck.For(
+        new StatusItem($"host/{host.Name}", EStatusGroup.Host, host.Name, $"ssh {host.User}@{host.Address}:{host.Port}")
+        {
+            Projects = config.Projects.Where(project => Uses(config, project, host.Name)).Select(project => project.Id).ToList(),
+        },
+        cancellationToken => ssh.CheckAsync(host, cancellationToken));
+
+    private StatusCheck GetDatabase(AppConfig config, MysqlTargetConfig target)
+    {
+        string place = target.Mode == EMysqlMode.Container ? $"container {target.Container}" : $"{target.Address}:{target.Port}";
+        return StatusCheck.For(
+            new StatusItem($"mysql/{target.Name}", EStatusGroup.Database, target.Name, $"SELECT 1 · {place} on {(config.IsLocalHost(target.Host) ? "this PC" : target.Host)}")
+            {
+                Projects = config.Projects.Where(project => project.Databases.Contains(target.Name)).Select(project => project.Id).ToList(),
+            },
+            cancellationToken => mysql.CheckAsync(target, cancellationToken));
+    }
+
+    private StatusCheck GetServices(ProjectConfig project) => new(
+        project.Services.Select(service => new StatusItem($"service/{project.Id}/{service.Name}", EStatusGroup.Service, service.Name, DescribeService(service))
+        {
+            Projects = [project.Id],
+        }).ToList(),
+        cancellationToken => local.CheckServicesAsync(project, cancellationToken), IsLocal: true);
+
+    private static string DescribeService(ServiceConfig service)
+    {
+        string ports = service.Ports.Count == 0 ? "" : $"port {string.Join(", ", service.Ports)}";
+        return string.Join(" · ", new[] { service.Container == null ? "" : $"container {service.Container}", ports }.Where(part => part.Length > 0));
+    }
+
+    private static bool Uses(AppConfig config, ProjectConfig project, string host) =>
+        project.Services.Any(service => service.LogSources.Any(source => source.Host == host))
+        || project.Scripts.Any(script => script.Host == host)
+        || project.Databases.Any(name => config.FindMysqlTarget(name)?.Host == host);
+}

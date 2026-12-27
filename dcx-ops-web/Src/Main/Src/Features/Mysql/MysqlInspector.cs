@@ -1,0 +1,136 @@
+using Main.Core.Common;
+using Main.Core.Config;
+using Main.Core.Processes;
+using Main.Features.Ssh.Contracts;
+
+namespace Main.Features.Mysql;
+
+/// <summary>Read-only questions to a target.</summary>
+public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands commands, IProcessRunner runner, IToolResolver tools, ISshCommandBuilder ssh)
+{
+    private const string ContainerAdvice = "or use mode \"container\", which needs only Docker.";
+
+    private const string DescribeSql =
+        """
+        SELECT 'version', VERSION();
+        SELECT 'database', s.schema_name, s.default_character_set_name, s.default_collation_name,
+          (SELECT COUNT(*) FROM information_schema.tables t WHERE t.table_schema = s.schema_name),
+          (SELECT COUNT(*) FROM information_schema.routines r WHERE r.routine_schema = s.schema_name),
+          (SELECT IFNULL(SUM(t.data_length + t.index_length), 0) FROM information_schema.tables t WHERE t.table_schema = s.schema_name)
+        FROM information_schema.schemata s
+        """;
+
+    public MysqlTargetConfig Get(string name) =>
+        configStore.Config.FindMysqlTarget(name) ?? throw ApiException.NotFound($"There is no mysql target \"{name}\" in the config file.");
+
+    public IReadOnlyList<TargetInfo> List()
+    {
+        AppConfig config = configStore.Config;
+        return config.MysqlTargets.Select(target => new TargetInfo(
+            target.Name, target.Mode, DescribePlace(target), !ssh.IsLocal(target.Host), target.Database, target.Protected,
+            config.Projects.Where(project => project.Databases.Contains(target.Name)).Select(project => project.Id).ToList(),
+            FindProblem(target))
+        {
+            Environment = EnvironmentOf(target),
+            BrowseProblem = FindProblem(target, forDumps: false),
+        }).ToList();
+    }
+
+    /// <summary>What the target says, else its host stands for the environment of the same name, as in the logs.</summary>
+    public string EnvironmentOf(MysqlTargetConfig target) =>
+        !string.IsNullOrWhiteSpace(target.Environment) ? target.Environment.Trim() : ssh.IsLocal(target.Host) ? "local" : target.Host!;
+
+    /// <summary>The first project that lists the target; its jobs are shown there.</summary>
+    public string? ProjectOf(string target) =>
+        configStore.Config.Projects.FirstOrDefault(project => project.Databases.Contains(target))?.Id;
+
+    /// <summary>The same text for two targets that are the same server, as far as the config tells.</summary>
+    public string ServerOf(MysqlTargetConfig target)
+    {
+        string host = ssh.IsLocal(target.Host) ? "" : target.Host!;
+        string address = target.Address.ToLowerInvariant() is "localhost" or "::1" ? "127.0.0.1" : target.Address.ToLowerInvariant();
+        return target.Mode == EMysqlMode.Container ? $"{host}|{target.Container}" : $"{host}|{address}:{target.Port}";
+    }
+
+    /// <summary>Fails now, with a hint, when a needed program is missing on this PC. Remote hosts are not checked.</summary>
+    public void RequireTools(MysqlTargetConfig target)
+    {
+        if (FindProblem(target) is { } problem)
+        {
+            throw new ApiException(StatusCodes.Status424FailedDependency, problem);
+        }
+    }
+
+    public async Task<ServerInfo> DescribeAsync(MysqlTargetConfig target, CancellationToken cancellationToken)
+    {
+        List<string[]> rows = await QueryAsync(target, DescribeSql, cancellationToken);
+        return new ServerInfo(
+            rows.First(row => row[0] == "version")[1],
+            rows.Where(row => row[0] == "database" && !MysqlNames.IsSystem(row[1]))
+                .Select(row => new DatabaseInfo(row[1], row[2], row[3], int.Parse(row[4]), int.Parse(row[5]), long.Parse(row[6])))
+                .OrderBy(database => database.Name, StringComparer.Ordinal).ToList());
+    }
+
+    public async Task<IReadOnlyList<TableInfo>> ListTablesAsync(MysqlTargetConfig target, string database, CancellationToken cancellationToken)
+    {
+        string sql = "SELECT table_name, table_type, IFNULL(table_rows, 0), IFNULL(data_length + index_length, 0) "
+                     + $"FROM information_schema.tables WHERE table_schema = '{MysqlNames.CheckDatabase(database)}'";
+        List<string[]> rows = await QueryAsync(target, sql, cancellationToken);
+        return rows.Select(row => new TableInfo(row[0], row[1] != "BASE TABLE", long.Parse(row[2]), long.Parse(row[3])))
+            .OrderBy(table => table.Name, StringComparer.Ordinal).ToList();
+    }
+
+    private async Task<List<string[]>> QueryAsync(MysqlTargetConfig target, string sql, CancellationToken cancellationToken)
+    {
+        RequireTools(target);
+        CapturedResult result = await runner.CaptureAsync(commands.Query(target, sql), TimeSpan.FromSeconds(30), cancellationToken);
+        if (!result.Succeeded)
+        {
+            string reason = result.TimedOut ? "no answer within 30 seconds" : result.StdErr.Trim() is { Length: > 0 } text ? text : $"exit code {result.ExitCode}";
+            throw new ApiException(StatusCodes.Status502BadGateway, $"{target.Name}: {ExplainOutput(target, reason)}");
+        }
+
+        return result.StdOut.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).Select(line => line.Split('\t')).ToList();
+    }
+
+    /// <summary>An error of docker, ssh or the mysql tools, for people.</summary>
+    public static string ExplainOutput(MysqlTargetConfig target, string error) =>
+        target.Mode == EMysqlMode.Container && error.EndsWith("is not running")
+            ? $"container {target.Container} is not running. Start it first." // docker names it by its long id
+            : error;
+
+    private string DescribePlace(MysqlTargetConfig target)
+    {
+        string host = ssh.IsLocal(target.Host) ? "this PC" : target.Host!;
+        return target.Mode == EMysqlMode.Container ? $"container {target.Container} on {host}" : $"{target.Address}:{target.Port} from {host}";
+    }
+
+    /// <param name="forDumps">False: for the viewer, which needs no mysql program.</param>
+    private string? FindProblem(MysqlTargetConfig target, bool forDumps = true)
+    {
+        if (target.Mode == EMysqlMode.Container && string.IsNullOrEmpty(target.Container))
+        {
+            return "Mode is container but no container is set in the config file.";
+        }
+
+        if (!ssh.IsLocal(target.Host))
+        {
+            return tools.Find("ssh") == null ? "ssh was not found on this PC." : null;
+        }
+
+        if (target.Mode == EMysqlMode.Container)
+        {
+            return tools.Find("docker") == null ? "docker was not found on this PC." : null;
+        }
+
+        if (!forDumps)
+        {
+            return null;
+        }
+
+        string[] missing = new[] { "mysqldump", "mysql" }.Where(tool => tools.Find(tool) == null).ToArray();
+        return missing.Length == 0
+            ? null
+            : $"{string.Join(" and ", missing)} not found on this PC. Install the MySQL client tools (Mac: brew install mysql-client) {ContainerAdvice}";
+    }
+}

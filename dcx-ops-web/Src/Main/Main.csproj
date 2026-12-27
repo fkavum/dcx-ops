@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <!-- LibraryImport (ProcessTree) -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <RootNamespace>Main</RootNamespace>
+        <AssemblyName>DcxOpsWeb</AssemblyName>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- The built client is served from the source folder (AppPaths.WebRoot), never copied into bin/. -->
+        <Content Remove="wwwroot\**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="AWSSDK.S3" Version="4.0.25.3" />
+        <PackageReference Include="MySqlConnector" Version="2.6.1" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Main.Tests" />
+    </ItemGroup>
+
+</Project>

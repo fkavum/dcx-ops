@@ -1,0 +1,334 @@
+# Contracts for feature modules
+
+What a feature builds on. The code is the authority; when you change a signature, change it here too. Paths: backend from
+`dcx-ops-web/Src/Main/Src/`, client from `dcx-ops-client/src/`.
+
+## 1. Add a backend feature
+
+A folder `Features/<Name>/`: controller, service, request/response records, and one module class. It is found by
+reflection; there is no list to edit. Controllers are found by ASP.NET.
+
+```csharp
+using Main.Bootstrapper;
+
+namespace Main.Features.Scripts;
+
+public sealed class ScriptsModule : IFeatureModule
+{
+    public void AddServices(IServiceCollection services, IHostEnvironment environment)
+    {
+        services.AddSingleton<ScriptService>();
+    }
+
+    // optional, for endpoints that are not controllers:
+    // public void MapEndpoints(IEndpointRouteBuilder endpoints) { }
+}
+
+public sealed record RunScriptRequest(string Project, string Script, Dictionary<string, string> Args);
+
+[ApiController]
+[Route("api/scripts")]
+public sealed class ScriptsController(ScriptService scripts) : ControllerBase
+{
+    [HttpPost("run")]
+    public JobInfo Run(RunScriptRequest request) => scripts.Run(request);
+}
+```
+
+- Services are singletons: core services are too, and there is no per-request state.
+- Do not name a namespace `Main.Features.System`: it hides `System`.
+- Errors: `throw ApiException.BadRequest("…")`, `.NotFound`, `.Conflict`, or `new ApiException(status, "…")`
+  (`Main.Core.Common`). The client gets that status and `{"error": "…"}`. Any other exception is a 500 with its message.
+- JSON is camelCase, enums are camelCase strings. To write files in the same format use `AppJson.Options` / `.Indented`.
+- Paths: inject `AppPaths`. `DataDir` is `.data` (use a sub folder of your own); `AppPaths.Expand(path, basePath)`
+  resolves `~` and relative paths. For a path **from the config** use `ConfigPaths`, see section 2.
+- NuGet packages go to `Main.csproj`, the one shared file you may have to touch.
+- A GET must never change anything.
+
+## 2. Config
+
+```csharp
+namespace Main.Core.Config;
+
+public interface IConfigStore
+{
+    ConfigSnapshot Current { get; }        // Status, Config (never null), Error, Warnings
+    AppConfig Config => Current.Config;
+    AppConfig Update(Func<string, string> edit, Action<AppConfig>? check = null);   // text in, text out
+}
+```
+
+Inject `IConfigStore` and read `Config` on every request; the file is re-read when it changed. It holds the **real**
+secrets: never return a config object from a controller. `GET /api/config` is the masked version for the client.
+
+`Update` changes the file: validated, written in one step, old one kept in `backups/`, in use at once. Change the text with `ConfigText`
+(`GetSection`, `SetSection`, `Merge`, `ReplaceValues`, `FindValues`), which leaves the rest of the file as the user wrote it; never
+serialize the whole `AppConfig`. A secret that comes back from a form goes through `SecretMask.Restore(sent, stored)`: null or the
+mask means "not changed". Examples: `S3Settings`, `SshHostSettings`.
+
+`AppConfig`: `ProjectsRoot`, `Hosts`, `Projects`, `General` (cross-project scripts), `MysqlTargets`, `S3` (null when absent), `Ssh`, `Tools`, plus
+
+```csharp
+HostConfig? FindHost(string? name);
+ProjectConfig? FindProject(string? id);
+MysqlTargetConfig? FindMysqlTarget(string? name);
+bool IsLocalHost(string? name);            // true for null/empty and for a host of kind Local
+```
+
+All types and the meaning of each field: `Core/Config/AppConfig.cs`. Things that are easy to get wrong:
+
+- **Paths**: `ConfigPaths.For(config, project, host)` (project null = General, host null = this PC), then `.Resolve(path)`, `.Root`, and
+  `.ExpandToken(text)` for `{projectsRoot}` in arguments. Never combine `RootPath` yourself: it is relative.
+- `HostConfig.Alias` is `SshAlias`, or `Name` when that is empty. Use it for ssh.
+- `ScriptArgConfig`: each arg passes at most one argument, in list order. Text and choice: `{value}` in `Format` is
+  replaced, an empty value passes nothing. Flag: `Format` itself is passed when on; `Default` is `"true"`/`"false"`.
+  Fixed: `Format`, always. Extra: free text that becomes several arguments. `ScriptArguments.Build` (`Features/Scripts`) does all of it.
+- `ScriptConfig.WindowsPath` replaces `Path` on Windows, for local scripts. `WorkingDirectory` defaults to the script's folder.
+- `ProjectConfig.Environments` (name, `Deployed`, endpoints) is for the status pages, see [status.md](status.md); its names are also groups of the logs, see
+  [logs-services.md](logs-services.md).
+- `LogSourceConfig.Path` may hold globs and `%DATE%` (today, `yyyyMMdd`).
+- `RepoConfig.Folder` is relative to `ProjectsRoot`, not to `RootPath`; compare and check folders with `RepoFolder`. `AppConfig.AllRepos()` has them all.
+- Nothing in the core expands or checks those; the feature does.
+
+A new config field: add it to `AppConfig.cs`, `config/example.config.json` and `api/types.ts`. It is exported by itself; when it can hold
+an absolute path of this PC, add it to `ConfigPortability` (`Features/Transfer`), see [transfer.md](transfer.md). A secret one gets
+`[Secret]` (works on `string` and `Dictionary<string, string>`) and is then masked automatically.
+
+## 3. Run programs
+
+`Core/Processes`. No shell is involved, so arguments need no quoting.
+
+```csharp
+public sealed record ProcessSpec(string Program, IReadOnlyList<string> Args)   // also: new ProcessSpec("docker", "ps", "-a")
+{
+    string? WorkingDirectory { get; init; }                                    // must exist
+    IReadOnlyDictionary<string, string?> Env { get; init; }                    // null value = remove; never displayed
+    string? StdinText { get; init; }                                           // never displayed
+    string Display { get; }                                                    // command line as text
+}
+
+public sealed record ProcessPipeline(IReadOnlyList<ProcessSpec> Stages)        // also: new ProcessPipeline(a, b, c)
+{
+    string? InputFile { get; init; }                                           // sent after the first stage's StdinText
+    bool GunzipInput { get; init; }
+    Action<long>? InputProgress { get; init; }                                 // bytes of InputFile read so far
+    string? OutputFile { get; init; }                                          // appears only when the exit code is 0
+    bool GzipOutput { get; init; }
+    string Display { get; }
+}
+```
+
+- `Program` is a tool name (resolved, see below) or an absolute path.
+- A `ProcessSpec` converts to a `ProcessPipeline` by itself.
+- Error output of all stages, and the output of the last one, go to the job's log. With `OutputFile` the last output goes
+  to the file instead.
+- Exit code: 0, or that of the last failed stage ("pipefail").
+- Programs have **no terminal and an empty input**. A script that asks a question gets end-of-file, so pass its
+  `--yes`-style option. Many programs switch colours off; pass their own option to force them.
+- `/opt/homebrew/bin` and `/usr/local/bin` are added to PATH; the app's own `ASPNETCORE_*`, `DCX_OPS_*` and similar are removed.
+
+Example, a dump out of a container without a password on any command line (`-e NAME` without a value passes it on):
+
+```csharp
+new ProcessPipeline(new ProcessSpec("docker", "exec", "-e", "MYSQL_PWD", target.Container!, "mysqldump", "-u", target.User, target.Database)
+{
+    Env = new Dictionary<string, string?> { ["MYSQL_PWD"] = target.Password },
+})
+{
+    OutputFile = file, GzipOutput = true,
+}
+```
+
+Direct use, for short questions only (`docker ps`, `ssh host screen -ls`); everything else is a job or a tail:
+
+```csharp
+public interface IProcessRunner
+{
+    Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter output, CancellationToken cancellationToken);
+    Task<CapturedResult> CaptureAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default);
+}
+
+public sealed record CapturedResult(int ExitCode, string StdOut, string StdErr, bool TimedOut) { bool Succeeded { get; } }
+```
+
+### Tools
+
+```csharp
+public interface IToolResolver
+{
+    string? Find(string name);             // absolute path or null
+    string Require(string name);           // throws ToolMissingException (HTTP 424 with an install hint)
+    Task<IReadOnlyList<ToolInfo>> DescribeAllAsync(CancellationToken cancellationToken = default);
+}
+
+public sealed record ToolDefinition(string Name, string Purpose, string InstallHint, string[] VersionArgs, string[] ExtraDirs);
+public sealed record ToolInfo(string Name, bool Found, string? Path, string? Version, string Purpose, string InstallHint);
+```
+
+Order: config `tools`, PATH, the tool's usual folders. On Windows `bash` is Git Bash, never WSL's. Defined: `ssh`,
+`ssh-keygen`, `ssh-keyscan` (by the SSH feature), `git` (by Repos), `docker`, `bash`, `mysqldump`, `mysql`. Another one that should show on General / Settings: in your module,
+`services.AddSingleton(new ToolDefinition(…))`. Tools on remote hosts are not covered.
+
+The runner resolves tools when the program starts, inside the job. Call `Require` first when the user should get the
+answer from the request instead of from a failed job.
+
+## 4. Jobs
+
+`Features/Jobs/IJobService.cs`. Inject `IJobService`.
+
+```csharp
+public interface IJobService
+{
+    JobInfo Start(JobRequest request);                         // returns at once
+    JobInfo? Get(string id);
+    IReadOnlyList<JobInfo> List(JobQuery? query = null);       // newest first
+    Task<JobInfo?> CancelAsync(string id);                     // null = no such job; waits until it has ended
+    Task<JobInfo> WaitAsync(string id, CancellationToken cancellationToken = default);
+}
+
+public sealed record JobRequest(string Kind, string Title)
+{
+    string? Project { get; init; }                             // project id
+    ProcessPipeline? Pipeline { get; init; }                   // either this…
+    Func<IJobContext, CancellationToken, Task<int>>? Body { get; init; }   // …or this
+    string? CommandLine { get; init; }                         // default: Pipeline.Display
+    string? ConcurrencyKey { get; init; }                      // same key = one after the other
+    IReadOnlyDictionary<string, string> Meta { get; init; }    // stored with the job
+}
+
+public interface IJobContext : IOutputWriter                   // Write(ReadOnlySpan<byte>), WriteLine(string)
+{
+    string JobId { get; }
+    string Directory { get; }                                  // .data/jobs/<id>
+    Task<int> RunAsync(ProcessPipeline pipeline, CancellationToken cancellationToken);
+    void SetMeta(string key, string value);
+}
+
+public sealed record JobInfo(string Id, string Kind, string Title, string? Project, string CommandLine)
+{
+    ERunState State; int? ExitCode; string? Error; DateTime CreatedAt; DateTime? StartedAt, EndedAt;
+    IReadOnlyDictionary<string, string> Meta;
+}
+
+public sealed record JobQuery(string? Project = null, string? Kind = null, bool? Active = null, int Limit = 200);
+```
+
+- `ERunState` (`Main.Core.Streams`): `Queued`, `Running`, `Succeeded`, `Failed`, `Cancelled`, `Interrupted`; `state.IsFinished()`.
+- `Body` returns the exit code; an exception fails the job and its message is shown. `context.RunAsync` returns a non-zero
+  code instead of throwing, so check it before the next step. Pass the token on, or cancel will not work.
+- `WriteLine` is an extension method (`using Main.Core.Streams`).
+- Cancel: SIGTERM to the whole process tree, SIGKILL after 3 seconds (Windows: killed at once). It only reaches processes
+  on this PC. Cancelling an `ssh` job does not stop what runs on the remote host.
+- A program that ends but leaves background processes behind finishes the job after 2 seconds.
+- When the app stops, running jobs are stopped and become `Interrupted`. After a crash they become `Interrupted` at the next
+  start; their processes may still be running, nothing looks for them.
+- `CommandLine`, `Title`, `Meta` and the output are stored as they are: no secrets.
+- Nothing deletes old jobs; delete folders under `.data/jobs` by hand while the app is stopped.
+
+HTTP: `GET /api/jobs?project=&kind=&active=&limit=`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`,
+`GET /api/jobs/{id}/output` (download). There is no HTTP start: your feature's own endpoint returns the `JobInfo`.
+
+## 5. Tails
+
+`Core/Streams/ITailService.cs`: a live stream that is not stored.
+
+```csharp
+public interface ITailService
+{
+    TailInfo Start(TailRequest request);                       // starts at once
+    IReadOnlyList<TailInfo> List();
+    Task<bool> StopAsync(string id);
+}
+
+public sealed record TailRequest(string Title, string? Project = null)
+{
+    ProcessPipeline? Pipeline { get; init; }                   // e.g. docker logs -f --tail 200 <container>
+    Func<IOutputWriter, CancellationToken, Task<int>>? Body { get; init; }   // or C#, e.g. following a file on Windows
+    string? CommandLine { get; init; }
+}
+
+public sealed record TailInfo(string Id, string Title, string? Project, string CommandLine, ERunState State, int? ExitCode, string? Error, DateTime StartedAt);
+```
+
+Your POST endpoint starts the tail and returns the `TailInfo`; the client puts its `id` into a `TerminalPane`. A tail is
+stopped and forgotten 30 seconds after the last viewer has left. The last 1 MB is replayed to a viewer that joins or
+reloads. HTTP: `GET /api/tails`, `DELETE /api/tails/{id}` (call it when a pane is closed on purpose).
+
+## 6. Stream WebSocket
+
+`WS /api/streams/{id}?tailBytes=N`, for job and tail ids alike. `TerminalPane` speaks it; you should not need to.
+
+- Binary frames: output bytes. Text frames: JSON.
+- `{"type":"info", id, kind, title, commandLine, state, exitCode, error}` first,
+  `{"type":"skipped", "bytes": n}` where output is left out, `{"type":"end", …same fields}` last;
+  or only `{"type":"notFound"}`. Then the server closes.
+
+## 7. Add a client section
+
+A folder `features/<name>/` with a `section.ts`; it is found by a glob import.
+
+```ts
+import { lazy } from 'react'
+import type { SectionDefinition } from '../../app/sections'
+
+export default {
+  scope: 'project',        // 'general' or 'project'
+  id: 'logs',              // part of the URL; unique within its scope
+  title: 'Logs',
+  order: 20,               // position in the menu, see the table
+  component: lazy(() => import('./LogsPage')),
+} satisfies SectionDefinition
+```
+
+A feature with several sections exports an array: `[ {…}, {…} ] satisfies SectionDefinition[]`.
+
+| Scope | Ids in use, with their order | Component props | URL |
+|---|---|---|---|
+| general | `status` 5, `hosts` 10, `logs` 15, `databases` 20, `scripts` 25, `remote-runs` 28, `jobs` 30, `settings` 40 | `GeneralSectionProps` `{ config }` | `/general/<id>` |
+| project | `status` 5, `services` 10, `logs` 20, `scripts` 30, `databases` 40 | `ProjectSectionProps` `{ config, project }` | `/projects/<projectId>/<id>` |
+
+The page is the default export of its file and starts with `<Page title="…">`. It may have its own `<Routes>` below its URL
+(see `features/jobs/JobsPage.tsx`). Page state is separate per project. Only one feature may provide a given id.
+
+## 8. Client building blocks
+
+Requests (`api/client.ts`): `api.get<T>('/scripts')`, `.post<T>(path, body)`, `.put`, `.delete`; paths are relative to `/api`.
+They throw `ApiError`, whose `message` can be shown as it is. Use TanStack Query for data; keep a feature's types and hooks in
+its folder. Core types are in `api/types.ts`.
+
+Shared hooks (`api/hooks.ts`): `useConfig()`, `useSystemInfo()`, `useTools()`,
+`useJobs({ project, kind, active, limit })` and `useJob(id)` (both poll), `useCancelJob()`, `useRefreshJobs()`.
+
+Components: plain **Mantine** for `Button`, `TextInput`, `Select`, `Switch`, `Badge`, `Modal`, `Group`, `Stack`; compact
+default sizes are set in `app/theme.ts`, so do not set sizes per use. Colours come from Mantine, which keeps dark mode working.
+On top of that:
+
+| Component | Props | Use |
+|---|---|---|
+| `components/Page` | `title, actions, fill, children` | Frame of every section. `fill`: exactly window height, for terminals |
+| `components/FolderField` | `label, description, placeholder, value, onChange` | A folder on this PC: typed or picked from a list |
+| `components/Panel` | `title, hint, actions, flush, children` | Bordered block. `flush` for a table inside |
+| `components/CollapsibleGroup` | `title, count, state, actions, opened, onToggle, children` | One part of a list that opens and closes, several in a `<Panel flush>`. The page keeps `opened` |
+| `components/DataTable` | `columns, rows, rowKey, onRowClick, empty` | Tables. `Column<T>`: `key, title, render, width, align` |
+| `components/ConfirmDialog` | `opened, title, children, confirmLabel, danger, requireText, onConfirm, onClose` | `requireText`: must be typed first. `onConfirm` may return a promise; an error keeps the dialog open and is shown |
+| `components/TerminalPane` | `streamId, title, height, actions, onEnd` | Live output of a job or tail, with find, pause, clear, reconnect. Its ⛶ button (or a double-click on the title) fills the window, Esc leaves. Fills its parent unless `height` is set |
+| `components/PaneGrid` | `children` | Terminal panes side by side, inside `<Page fill>` |
+| `components/StateBadge` | `state, exitCode` | State of a job or tail |
+| `components/ErrorNote` | `error` | A failed query or mutation; nothing when there is none |
+| `components/EmptyState` | `title, children` | Nothing to show yet |
+| `components/format` | `formatTime, formatDuration, formatBytes` | |
+| `features/jobs/JobView` | `jobId` | One job with command, cancel and terminal, to embed after a start. Put it in `<Page fill>` |
+| `features/jobs/JobsTable` | `jobs, projects, empty` | Job list with cancel; feed it `useJobs({ project, kind })` |
+| `features/jobs/CancelJobButton` | `job, compact` | Cancel; asks first for kinds where that does damage (a restore, a service from source). Add yours there |
+
+After starting a job: `navigate('/general/jobs/' + job.id)`, or show `<JobView jobId={job.id} />` in place, and call
+`useRefreshJobs()`'s function.
+
+## 9. Tests
+
+`dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)`, `Config`, `Tools`, `Runner`,
+`Jobs`, `NewJobService()` (as after a restart), `FakeSshDir()` (for `ssh.dir`, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
+through HTTP and the WebSocket. Put a feature's tests in its own file.
+
+Several people or agents at once: give each run its own `DCX_OPS_PORT` and `DCX_OPS_DATA` (and `DCX_OPS_CLIENT_PORT` with `--dev`).
+Building into the same `bin/` folder at the same time can still collide; use separate checkouts for that.
