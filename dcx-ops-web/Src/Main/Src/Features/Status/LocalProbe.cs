@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Main.Core.Config;
 using Main.Core.Processes;
 using Main.Features.Services;
+using Main.Features.Ssh;
 
 namespace Main.Features.Status;
 
@@ -23,7 +24,7 @@ public sealed class LocalProbe(IConfigStore configStore, IToolResolver tools, IE
             new ProcessSpec("docker", "version", "--format", "{{.Server.Version}}"), TimeSpan.FromSeconds(6), cancellationToken);
         return result.Succeeded
             ? new StatusResult(EStatusState.Online, $"Running, version {result.StdOut.Trim()}.", watch.ElapsedMilliseconds)
-            : new StatusResult(EStatusState.Offline, result.TimedOut ? "Docker does not answer." : SshProbe.LastLine(result.StdErr) ?? "Docker is not running.");
+            : new StatusResult(EStatusState.Offline, result.TimedOut ? "Docker does not answer." : SshFailure.LastLine(result.StdErr) ?? "Docker is not running.");
     }
 
     public async Task<IReadOnlyList<StatusResult>> CheckToolsAsync(CancellationToken cancellationToken)

@@ -4,6 +4,8 @@ import type { JobInfo } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
 import { formatBytes, formatTime } from '../../components/format'
 import { useDatabases, useStartJob, useTables, type Dump, type RestoreRequest, type TargetInfo } from './api'
+import { isBlocked, useTargetGate, useTargetStates } from './state'
+import { TargetNotice, TargetOption, TargetState } from './TargetState'
 
 interface RestoreDialogProps {
   /** What is known already; the rest is chosen here. */
@@ -13,14 +15,19 @@ interface RestoreDialogProps {
   targets: TargetInfo[]
   /** Restoring usually stays within the project. */
   projectId?: string
+  /** URL of the Databases page. */
+  base: string
+  /** Although the last check says that the target does not work. */
+  tryAnyway?: boolean
   onStarted: (job: JobInfo) => void
   onClose: () => void
 }
 
 /** Mounted per opening, so nothing typed earlier is left. */
-export function RestoreDialog({ dump, target, dumps, targets, projectId, onStarted, onClose }: RestoreDialogProps) {
+export function RestoreDialog({ dump, target, dumps, targets, projectId, base, tryAnyway, onStarted, onClose }: RestoreDialogProps) {
+  const stateOfTarget = useTargetStates()
   const [file, setFile] = useState(dump?.file ?? null)
-  const [targetName, setTargetName] = useState(() => (target ?? suggestTarget(dump, targets, projectId))?.name ?? null)
+  const [targetName, setTargetName] = useState(() => (target ?? suggestTarget(dump, targets, projectId, (item) => !isBlocked(stateOfTarget(item.name), 'dump')))?.name ?? null)
   const destination = targets.find(({ name }) => name === targetName)
   const [database, setDatabase] = useState(destination?.database ?? '')
   const [typed, setTyped] = useState('')
@@ -28,7 +35,8 @@ export function RestoreDialog({ dump, target, dumps, targets, projectId, onStart
   const [clean, setClean] = useState(false)
 
   const chosen = dumps.find((item) => item.file === file)
-  const server = useDatabases(targetName)
+  const gate = useTargetGate(targetName, 'dump', tryAnyway)
+  const server = useDatabases(gate.isBlocked ? null : targetName)
   const existing = server.data?.databases.find(({ name }) => name === database)
   const filled = !!existing && existing.tables + existing.routines > 0
   const tables = useTables(targetName, filled ? database : null)
@@ -63,6 +71,22 @@ export function RestoreDialog({ dump, target, dumps, targets, projectId, onStart
             searchable
             allowDeselect={false}
             data={dumps.map((item) => ({ value: item.file, label: item.file }))}
+            renderOption={({ option }) => {
+              const origin = dumps.find((item) => item.file === option.value)?.origin.target
+              return (
+                <Group justify="space-between" wrap="nowrap" flex={1}>
+                  <span style={{ overflowWrap: 'anywhere' }}>{option.label}</span>
+                  {origin && (
+                    <Group gap={6} wrap="nowrap" title="The target it was taken from. A restore does not need it.">
+                      <Text span c="dimmed" fz="xs">
+                        {origin}
+                      </Text>
+                      <TargetState entry={stateOfTarget(origin)} />
+                    </Group>
+                  )}
+                </Group>
+              )
+            }}
             value={file}
             onChange={setFile}
             description={chosen && describeDump(chosen)}
@@ -77,6 +101,7 @@ export function RestoreDialog({ dump, target, dumps, targets, projectId, onStart
                 label: item.protected ? `${item.name} (locked)` : item.name,
                 disabled: item.protected || !!item.problem,
               }))}
+              renderOption={({ option }) => <TargetOption label={option.label} entry={stateOfTarget(option.value)} />}
               value={targetName}
               onChange={(value) => {
                 setTargetName(value)
@@ -99,7 +124,19 @@ export function RestoreDialog({ dump, target, dumps, targets, projectId, onStart
               rightSection={server.isFetching ? <Loader size={14} /> : undefined}
             />
           </Group>
-          <ErrorNote error={server.error ?? tables.error} />
+          {gate.isBlocked || server.error ? (
+            <TargetNotice
+              entry={gate.entry}
+              base={base}
+              error={gate.isBlocked ? undefined : server.error}
+              onTry={() => {
+                gate.tryAnyway()
+                if (server.error) void server.refetch()
+              }}
+            />
+          ) : (
+            <ErrorNote error={tables.error} />
+          )}
 
           {destination && server.data && database !== '' && (
             <Alert color={filled ? 'red' : 'teal'} py="xs">
@@ -206,13 +243,13 @@ const describeDump = ({ details, database, takenAt, size, local }: Dump) =>
     .filter(Boolean)
     .join(' · ')
 
-/** Never a locked one: its own target, else a local one of the same project. */
-function suggestTarget(dump: Dump | undefined, targets: TargetInfo[], projectId: string | undefined) {
+/** Never a locked one: its own target, also when that is down (another database is no replacement), else a local one of the same project that works. */
+function suggestTarget(dump: Dump | undefined, targets: TargetInfo[], projectId: string | undefined, isUsable: (target: TargetInfo) => boolean) {
   const usable = targets.filter((target) => !target.protected && !target.problem)
   const own = targets.find((target) => target.name === dump?.origin.target)
   const projects = projectId ? [projectId] : (own?.projects ?? [])
   return (
     usable.find((target) => target === own) ??
-    usable.find((target) => !target.remote && target.projects.some((id) => projects.includes(id)))
+    usable.find((target) => !target.remote && isUsable(target) && target.projects.some((id) => projects.includes(id)))
   )
 }

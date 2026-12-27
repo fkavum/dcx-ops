@@ -10,79 +10,75 @@ namespace Main.Features.Status;
 /// <summary>A login with the app's own ssh, which is only read; without one, a look at the port.</summary>
 public sealed class SshProbe(IConfigStore configStore, ISshCommandBuilder commands, IProcessRunner runner)
 {
-    private const string UnknownName = "Could not resolve hostname";
     private static readonly TimeSpan LoginTimeout = TimeSpan.FromSeconds(10);
 
-    public async Task<StatusResult> CheckAsync(HostConfig host, CancellationToken cancellationToken)
+    /// <summary>Checks that start together are one: every database behind a host asks for it.</summary>
+    private static readonly TimeSpan SharedFor = TimeSpan.FromSeconds(1);
+
+    private readonly Dictionary<string, Task<StatusResult>> _checks = [];
+
+    /// <summary>One login, however many ask at the same time: a server may block an address that is refused again and again.</summary>
+    public Task<StatusResult> CheckAsync(HostConfig host, CancellationToken cancellationToken)
     {
-        if (SshHosts.FindProblem(configStore.Config, host) is { } problem)
+        string key = string.Join('|', host.Name, host.Kind, host.Alias, host.Address, host.Port, host.User, host.Key);
+        lock (_checks)
         {
-            return new StatusResult(EStatusState.NotConfigured, $"Not usable: {problem}.");
-        }
+            if (!_checks.TryGetValue(key, out Task<StatusResult>? check)
+                || (check.IsCompleted && (!check.IsCompletedSuccessfully || check.Result.CheckedAt + SharedFor < DateTime.UtcNow)))
+            {
+                // Not with the token of the one who happens to be first; it has time limits of its own.
+                _checks[key] = check = RunAsync(host);
+            }
 
-        ProcessSpec login;
-        try
-        {
-            login = Quick(host.Kind == EHostKind.Git ? GreetGitServer(host) : commands.BuildCommand(host.Name, "true"));
+            return check.WaitAsync(cancellationToken);
         }
-        catch (ApiException e)
-        {
-            StatusResult port = await CheckPortAsync(host, cancellationToken);
-            return port.State == EStatusState.Online
-                ? port with { State = EStatusState.Degraded, Message = $"Port {host.Port} is open, but the login was not tried. {e.Message}" }
-                : port;
-        }
-
-        // The login alone, without a look at the port first: a server may punish connections that never log in.
-        var watch = Stopwatch.StartNew();
-        CapturedResult result = await runner.CaptureAsync(login, LoginTimeout, cancellationToken);
-        StatusResult answer = Classify(result, host.Kind == EHostKind.Git, watch.ElapsedMilliseconds);
-        return result.StdErr.Contains(UnknownName) && (await CheckPortAsync(host, cancellationToken)) is { State: EStatusState.Offline } noPort ? noPort : answer;
     }
 
     /// <summary>Exit code 255 is ssh's own failure: the host was not reached, or did not let the app in.</summary>
-    public static StatusResult Classify(CapturedResult result, bool git, long latencyMs)
+    public static StatusResult Classify(CapturedResult result, HostConfig host, long latencyMs)
     {
         // A git server has no shell: it greets and closes, GitHub with exit code 1.
+        bool git = host.Kind == EHostKind.Git;
         if (!result.TimedOut && (git ? result.ExitCode is >= 0 and not 255 : result.ExitCode == 0))
         {
             return new StatusResult(EStatusState.Online, git ? "Accepts the app's key." : "Login works.", latencyMs);
         }
 
-        if (result.StdErr.Contains("connect to host"))
+        SshFailure failure = SshFailure.Explain(result.StdErr, result.TimedOut, host);
+        return new StatusResult(failure.Problem == EProblem.HostOffline ? EStatusState.Offline : EStatusState.Degraded, failure.Message)
         {
-            return new StatusResult(EStatusState.Offline, LastLine(result.StdErr)!);
-        }
-
-        return new StatusResult(EStatusState.Degraded, $"It answers, but the login failed. {ExplainLogin(result)}") { AutomaticPause = PauseAfter(result) };
-    }
-
-    /// <summary>A server may block an address that is refused again and again (fail2ban, PerSourcePenalties), and only the user can change the answer.</summary>
-    public static TimeSpan? PauseAfter(CapturedResult result) => result.StdErr.Contains("Permission denied") ? TimeSpan.FromHours(1) : null;
-
-    public static string ExplainLogin(CapturedResult result)
-    {
-        string error = result.StdErr;
-        return 0 switch
-        {
-            _ when result.TimedOut => "No answer in time.",
-            _ when error.Contains("REMOTE HOST IDENTIFICATION HAS CHANGED") => "The host shows another key than the trusted one. Look at General / Hosts / SSH before trusting it.",
-            _ when error.Contains("Host key verification failed") => "The host is not trusted yet: \"Trust host key\" on General / Hosts / SSH.",
-            _ when error.Contains("Permission denied") => "It does not accept the app's key: install it from General / Hosts / SSH.",
-            _ when error.Contains(UnknownName) => "The app's ssh config does not know this host yet: \"Update ssh config\" on General / Hosts / SSH.",
-            _ => LastLine(error) ?? $"Exit code {result.ExitCode}.",
+            Problem = failure.Problem,
+            // Only the user can change the answer, and a server may block an address that is refused often (fail2ban, PerSourcePenalties).
+            AutomaticPause = failure.Problem == EProblem.KeyRefused ? TimeSpan.FromHours(1) : null,
         };
     }
 
-    /// <summary>ssh gives up on a silent host after a few seconds instead of the 10 of the app's ssh config. The first value counts for ssh.</summary>
-    public static ProcessSpec Quick(ProcessSpec spec) => spec.Program == "ssh" ? spec with { Args = ["-o", "ConnectTimeout=4", ..spec.Args] } : spec;
-
-    public static string? LastLine(string text) => text.Split('\n').Select(line => line.Trim()).LastOrDefault(line => line.Length > 0);
-
-    private static async Task<StatusResult> CheckPortAsync(HostConfig host, CancellationToken cancellationToken)
+    private async Task<StatusResult> RunAsync(HostConfig host)
     {
-        StatusResult port = await NetworkProbe.CheckTcpAsync(host.Address!, host.Port, NetworkProbe.ConnectTimeout, cancellationToken);
-        return port.State == EStatusState.Online ? port : port with { Message = $"Port {host.Port}: {port.Message}" };
+        if (SshHosts.FindProblem(configStore.Config, host) is { } problem)
+        {
+            return new StatusResult(EStatusState.NotConfigured, $"Not usable: {problem}.") { Problem = EProblem.HostConfig };
+        }
+
+        ProcessSpec login;
+        try
+        {
+            login = SshFailure.Quick(host.Kind == EHostKind.Git ? GreetGitServer(host) : commands.BuildCommand(host.Name, "true"));
+        }
+        catch (ApiException)
+        {
+            SshHome home = SshHome.Of(configStore.Config);
+            string missing = home.KeyOf(host) is { } key && !File.Exists(home.KeyFile(key)) ? $"its key \"{key}\" does not exist." : "its own ssh is not set up yet.";
+            StatusResult port = await NetworkProbe.CheckTcpAsync(host.Address!, host.Port, NetworkProbe.ConnectTimeout, CancellationToken.None);
+            return port.State == EStatusState.Online
+                ? port with { State = EStatusState.Degraded, Message = $"The server answers, but the app cannot log in there yet: {missing}", Problem = EProblem.SshNotSetUp }
+                : port with { Message = $"{host.Address} does not answer on port {host.Port}: {port.Message}", Problem = EProblem.HostOffline };
+        }
+
+        // The login alone, without a look at the port first: a server may punish connections that never log in.
+        var watch = Stopwatch.StartNew();
+        CapturedResult result = await runner.CaptureAsync(login, LoginTimeout);
+        return Classify(result, host, watch.ElapsedMilliseconds);
     }
 
     private ProcessSpec GreetGitServer(HostConfig host)

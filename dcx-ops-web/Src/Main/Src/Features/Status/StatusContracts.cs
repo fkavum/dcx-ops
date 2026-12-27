@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Main.Core.Common;
 
 namespace Main.Features.Status;
 
@@ -37,6 +38,12 @@ public sealed record StatusItem(string Id, EStatusGroup Group, string Title, str
 
     /// <summary>For an endpoint.</summary>
     public string? Environment { get; init; }
+
+    /// <summary>For a host, and for a database on one: the name of the host.</summary>
+    public string? Host { get; init; }
+
+    /// <summary>For a database in a container on this PC: the project whose Services page can start it.</summary>
+    public string? ServiceProject { get; init; }
 }
 
 /// <param name="Message">What was found; for a failure, why and what to do.</param>
@@ -44,6 +51,10 @@ public sealed record StatusItem(string Id, EStatusGroup Group, string Title, str
 public sealed record StatusResult(EStatusState State, string Message, long? LatencyMs = null)
 {
     public int? CertificateDays { get; init; }
+
+    /// <summary>Which of the known ones it is, for a host or a database; null when it works, or the reason is another one.</summary>
+    public EProblem? Problem { get; init; }
+
     public DateTime CheckedAt { get; init; } = DateTime.UtcNow;
 
     /// <summary>How long automatic checks leave it alone. A check the user asks for always runs.</summary>

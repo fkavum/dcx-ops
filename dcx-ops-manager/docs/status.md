@@ -8,10 +8,22 @@ sections have that in one line on top, and a dot on each project tab tells how i
 | State | Means |
 |---|---|
 | online | checked, and as expected |
-| degraded | it answers, but not as it should: unexpected status code, a certificate that ends in less than 14 days, a refused login, an open ssh port without a working login |
-| offline | nobody can use it: no answer, HTTP 5xx, a certificate that browsers refuse, a stopped container |
-| not configured | nothing to check: a placeholder in the config, `"deployed": false`, the app's ssh not set up for a remote database |
-| unknown | not checked yet, or the check could not tell (e.g. a database behind a host that lets nobody in) |
+| degraded | it answers, but not as it should: unexpected status code, a certificate that ends in less than 14 days, a refused login, an open ssh port without a working login, a database that is not there or whose host lets nobody in |
+| offline | nobody can use it: no answer, HTTP 5xx, a certificate that browsers refuse, a stopped container, a database on a host that does not answer |
+| not configured | nothing to check: a placeholder in the config, `"deployed": false`, the app's ssh not set up for a remote database, a missing program |
+| unknown | not checked yet, or the check could not tell |
+
+## Why it does not work
+
+For hosts and databases the result also has a `problem` (`Core/Common/EProblem.cs`), always the first layer that fails: the config, the way to the
+host (offline, no ssh login yet, not trusted, key changed, key refused), Docker, the container, MySQL, its login, the database. The texts come from
+`SshFailure` and `TargetFailure`; the ssh tests, the viewer and the dump dialogs use the same ones, and `ApiException.Problem` brings it to the client with an
+error.
+
+`StatusReason` shows it: the message, a link to where it is solved (`nextStep`), and **What does this mean?** (`explanations`, both in
+`features/status/problems.ts`). A new problem needs an entry in all three: the enum, its twin in `api/client.ts`, and `problems.ts`.
+
+The Databases pages show the state of each target from here, see [mysql.md](mysql.md#state).
 
 ## What belongs to a project
 
@@ -26,7 +38,7 @@ project's page checks these only. An environment with `"deployed": false` is lis
 | Endpoint, `http` | one GET, redirects not followed, certificate looked at | 4 s to connect, 6 s in all |
 | Endpoint, `tcp` | connect and close | 4 s |
 | Host | a login with the app's own ssh that runs `true` (a git server: its greeting). Without a key or ssh config yet: connect to the port | 4 s to connect, 10 s in all |
-| Database | `SELECT 1` with the target's login, the way dumps reach it | 10 s |
+| Database | the config; for a remote one the host as above; then one query with the target's login that also gives the version and whether the database is there, the way dumps reach it. Without the MySQL client tools on this PC, the viewer's way | 8 s after the host |
 | S3 | list one key below the prefix | 6 s |
 | Service on this PC | the Services feature's state | |
 | Docker, programs | `docker version`, and the list of General / Settings | 6 s |
@@ -35,7 +47,8 @@ project's page checks these only. An environment with `"deployed": false` is lis
 - A database port is never just connected to: MySQL counts that as a failed login and blocks the address after a while. For the
   same reason do not list a MySQL port as a `tcp` endpoint.
 - After a refused ssh login the automatic checks leave that host alone for an hour, because servers block an address that keeps
-  being refused. ↻ and "Check all" try it at once.
+  being refused. ↻ and "Check all" try it at once, and so does the app after a set-up or a test of that host.
+- Checks of one host that start together are one login, so ten databases behind a host that refuses the app do not get it blocked.
 - Every check runs by itself in the background, so a dead host delays nothing but its own line.
 
 ## When

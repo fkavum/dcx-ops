@@ -437,8 +437,10 @@ public sealed class MysqlViewerTests : IClassFixture<MysqlServer>, IAsyncLifetim
     public async Task Errors_AreTheServersOwn()
     {
         Assert.Equal("ERROR 1054 (42S22): Unknown column 'nope' in 'field list'", (await Assert.ThrowsAsync<ApiException>(() => SqlAsync("SELECT nope FROM t"))).Message);
-        Assert.StartsWith("ERROR 1045 (28000): Access denied", (await Assert.ThrowsAsync<ApiException>(() => SqlAsync("SELECT 1", "wrong"))).Message);
-        Assert.Contains("No such container", (await Assert.ThrowsAsync<ApiException>(() => SqlAsync("SELECT 1", "gone"))).Message);
+        ApiException refused = await Assert.ThrowsAsync<ApiException>(() => SqlAsync("SELECT 1", "wrong"));
+        Assert.Equal(EProblem.Login, refused.Problem);
+        Assert.Contains("ERROR 1045 (28000): Access denied", refused.Message);
+        Assert.Contains("There is no container", (await Assert.ThrowsAsync<ApiException>(() => SqlAsync("SELECT 1", "gone"))).Message);
     }
 
     [DockerFact]

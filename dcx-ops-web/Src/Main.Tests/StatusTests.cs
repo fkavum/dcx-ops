@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
 using Main.Features.Mysql;
+using Main.Features.Mysql.Viewer;
 using Main.Features.S3;
 using Main.Features.Services;
 using Main.Features.Ssh;
@@ -199,7 +201,7 @@ public sealed class StatusTests : IDisposable
     public async Task RefusedLogin_IsNotTriedAgainByAutomaticChecks()
     {
         int runs = 0;
-        StatusResult refused = SshProbe.Classify(new CapturedResult(255, "", "me@host: Permission denied (publickey).", false), false, 1);
+        StatusResult refused = SshProbe.Classify(new CapturedResult(255, "", "me@host: Permission denied (publickey).", false), new HostConfig { Name = "host" }, 1);
         using var board = new StatusBoard(() => [Check("host", () => { runs++; return Task.FromResult(refused); })]);
 
         foreach (CheckRequest request in new[] { new CheckRequest(), new CheckRequest(MaxAgeSeconds: 0), new CheckRequest(Ids: ["host"]) })
@@ -214,19 +216,23 @@ public sealed class StatusTests : IDisposable
     // ---- ssh, mysql, s3 ----
 
     [Theory]
-    [InlineData(0, "", false, EStatusState.Online, "works")]
-    [InlineData(1, "Hi me! You've successfully authenticated", true, EStatusState.Online, "Accepts")]
-    [InlineData(255, "me@host: Permission denied (publickey).", false, EStatusState.Degraded, "install it")]
-    [InlineData(255, "git@github.com: Permission denied (publickey).", true, EStatusState.Degraded, "install it")]
-    [InlineData(255, "No ED25519 host key is known\nHost key verification failed.", false, EStatusState.Degraded, "not trusted yet")]
-    [InlineData(255, "REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.", false, EStatusState.Degraded, "another key")]
-    [InlineData(1, "", false, EStatusState.Degraded, "Exit code 1")]
-    [InlineData(255, "ssh: connect to host 192.0.2.1 port 22: Operation timed out", false, EStatusState.Offline, "timed out")]
-    public void SshLogin_IsClassified(int exitCode, string error, bool git, EStatusState state, string message)
+    [InlineData(0, "", false, EStatusState.Online, null, "works")]
+    [InlineData(1, "Hi me! You've successfully authenticated", true, EStatusState.Online, null, "Accepts")]
+    [InlineData(255, "me@host: Permission denied (publickey).", false, EStatusState.Degraded, EProblem.KeyRefused, "does not have the app's public key")]
+    [InlineData(255, "git@github.com: Permission denied (publickey).", true, EStatusState.Degraded, EProblem.KeyRefused, "Paste the key on its website")]
+    [InlineData(255, "No ED25519 host key is known\nHost key verification failed.", false, EStatusState.Degraded, EProblem.HostNotTrusted, "not trusted yet")]
+    [InlineData(255, "REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.", false, EStatusState.Degraded, EProblem.HostKeyChanged, "another identity")]
+    [InlineData(1, "", false, EStatusState.Degraded, EProblem.SshFailed, "no reason")]
+    [InlineData(255, "ssh: connect to host 192.0.2.1 port 22: Operation timed out", false, EStatusState.Offline, EProblem.HostOffline, "timed out")]
+    [InlineData(255, "ssh: Could not resolve hostname box.example.com: nodename nor servname provided", false, EStatusState.Offline, EProblem.HostOffline, "not known")]
+    [InlineData(255, "ssh: Could not resolve hostname box: nodename nor servname provided", false, EStatusState.Degraded, EProblem.SshNotSetUp, "does not know this host")]
+    [InlineData(255, "Connection closed by 192.0.2.1 port 22", false, EStatusState.Degraded, EProblem.SshFailed, "Connection closed")]
+    public void SshLogin_IsClassified(int exitCode, string error, bool git, EStatusState state, EProblem? problem, string message)
     {
-        StatusResult result = SshProbe.Classify(new CapturedResult(exitCode, "", error, false), git, 100);
+        StatusResult result = SshProbe.Classify(new CapturedResult(exitCode, "", error, false),
+            new HostConfig { Name = "box", Address = "box.example.com", Kind = git ? EHostKind.Git : EHostKind.Remote }, 100);
 
-        Assert.Equal(state, result.State);
+        Assert.Equal((state, problem), (result.State, result.Problem));
         Assert.Contains(message, result.Message);
     }
 
@@ -256,24 +262,30 @@ public sealed class StatusTests : IDisposable
 
     [Fact]
     public void Ssh_GivesUpSooner() =>
-        Assert.Equal(["-o", "ConnectTimeout=4", "-F", "x"], SshProbe.Quick(new ProcessSpec("ssh", "-F", "x")).Args);
+        Assert.Equal(["-o", "ConnectTimeout=4", "-F", "x"], SshFailure.Quick(new ProcessSpec("ssh", "-F", "x")).Args);
 
     [Theory]
-    [InlineData(0, "1\n", "", false, EStatusState.Online, "work")]
-    [InlineData(1, "", "Error response from daemon: container 0a1b is not running", false, EStatusState.Offline, "db-1 is stopped")]
-    [InlineData(1, "", "Error response from daemon: No such container: db-1", false, EStatusState.Offline, "no container")]
-    [InlineData(1, "", "Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?", false, EStatusState.Offline, "Docker")]
-    [InlineData(1, "", "ERROR 1045 (28000): Access denied for user 'root'@'localhost'", false, EStatusState.Degraded, "refuses")]
-    [InlineData(1, "", "ERROR 2003 (HY000): Can't connect to MySQL server on '127.0.0.1:3306' (61)", false, EStatusState.Offline, "Can't connect")]
-    [InlineData(255, "", "me@host: Permission denied (publickey).", true, EStatusState.Unknown, "Host \"far\"")]
-    [InlineData(127, "", "bash: line 1: mysql: command not found", true, EStatusState.NotConfigured, "missing on far")]
-    public void Mysql_IsClassified(int exitCode, string output, string error, bool remote, EStatusState state, string message)
+    [InlineData(0, "8.0.40\t1\n", "", false, EStatusState.Online, null, "MySQL 8.0.40")]
+    [InlineData(0, "8.0.40\t0\n", "", false, EStatusState.Degraded, EProblem.Database, "no database \"shop\"")]
+    [InlineData(1, "", "Error response from daemon: container 0a1b is not running", false, EStatusState.Offline, EProblem.Container, "db-1 is stopped on this PC")]
+    [InlineData(1, "", "Error response from daemon: No such container: db-1", false, EStatusState.Offline, EProblem.Container, "no container db-1 on this PC")]
+    [InlineData(1, "", "Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?", false, EStatusState.Offline, EProblem.Docker, "Docker is not running")]
+    [InlineData(1, "", "permission denied while trying to connect to the Docker daemon socket", true, EStatusState.Offline, EProblem.Docker, "may not use Docker")]
+    [InlineData(1, "", "Error response from daemon: Container 0a1b is restarting, wait until the container is running", true, EStatusState.Offline, EProblem.Container, "restarting on far")]
+    [InlineData(1, "", "ERROR 1045 (28000): Access denied for user 'root'@'localhost'", false, EStatusState.Degraded, EProblem.Login, "refuses the login")]
+    [InlineData(1, "", "ERROR 2002 (HY000): Can't connect to local MySQL server through socket", false, EStatusState.Offline, EProblem.Server, "may still be starting")]
+    [InlineData(1, "", "ERROR 2003 (HY000): Can't connect to MySQL server on '127.0.0.1:3306' (61)", false, EStatusState.Offline, EProblem.Server, "Can't connect")]
+    [InlineData(255, "", "me@host: Permission denied (publickey).", true, EStatusState.Degraded, EProblem.KeyRefused, "Host \"far\"")]
+    [InlineData(127, "", "bash: line 1: docker: command not found", true, EStatusState.Offline, EProblem.Docker, "not installed on far")]
+    [InlineData(127, "", "bash: line 1: mysql: command not found", true, EStatusState.NotConfigured, EProblem.Program, "missing on far")]
+    public void Mysql_IsClassified(int exitCode, string output, string error, bool remote, EStatusState state, EProblem? problem, string message)
     {
-        var target = new MysqlTargetConfig { Name = "db", Mode = EMysqlMode.Container, Container = "db-1", Host = remote ? "far" : null };
+        var target = new MysqlTargetConfig { Name = "db", Mode = EMysqlMode.Container, Container = "db-1", Host = remote ? "far" : null, Database = "shop" };
+        var config = new AppConfig { Hosts = [new HostConfig { Name = "far", Address = "far.example.com", User = "me" }] };
 
-        StatusResult result = MysqlProbe.Classify(new CapturedResult(exitCode, output, error, false), target, remote, 7);
+        StatusResult result = MysqlProbe.Classify(new CapturedResult(exitCode, output, error, false), target, config, 7);
 
-        Assert.Equal(state, result.State);
+        Assert.Equal((state, problem), (result.State, result.Problem));
         Assert.Contains(message, result.Message);
     }
 
@@ -292,6 +304,86 @@ public sealed class StatusTests : IDisposable
 
         s3.Bucket = "b";
         Assert.Equal(EStatusState.Offline, (await S3Probe.CheckAsync(s3, default)).State);
+    }
+
+    // ---- a database, layer by layer ----
+
+    /// <summary>"ssh" and "docker" are scripts that answer as the files next to them say, and count how often they are asked.</summary>
+    [Fact]
+    public async Task Database_NamesTheFirstLayerThatFails_AndAsksTheHostOnce()
+    {
+        using var server = new FakeServer(answer: null);
+        string dir = _app.FakeSshDir();
+        string docker = WriteTool("docker", "echo x >> docker-calls; cat docker-error >&2; cat docker-out; [ ! -s docker-error ]");
+        string ssh = WriteTool("ssh", "echo x >> ssh-calls; if [ -s ssh-error ]; then cat ssh-error >&2; exit 255; fi; case \"$*\" in *docker*) exec bash docker ;; esac");
+        void Say(string file, string text) => File.WriteAllText(_app.PathOf(file), text);
+        void Write(string sshDir, string more = "") => _app.WriteConfig($$"""
+            { "ssh": { "dir": "{{sshDir}}" }, "tools": { "ssh": "{{ssh}}", "docker": "{{docker}}" },
+              "hosts": [ { "name": "far", "address": "127.0.0.1", "port": {{server.Port}}, "user": "me" }, { "name": "todo", "address": "CHANGE_ME", "user": "me" } ],
+              "projects": [ { "id": "p", "databases": [ "here" ], "services": [ { "name": "db", "container": "c" } ] } ],
+              "mysqlTargets": [
+                { "name": "here", "mode": "container", "container": "c", "database": "shop" },
+                { "name": "far-1", "mode": "container", "container": "c", "host": "far", "database": "shop" },
+                { "name": "far-2", "mode": "container", "container": "c", "host": "far", "database": "shop" },
+                { "name": "no-host", "mode": "container", "container": "c", "host": "todo", "database": "shop" },
+                { "name": "no-address", "mode": "direct", "address": "CHANGE_ME", "database": "shop" } ] }
+            """);
+        Say("docker-error", "");
+        Say("docker-out", "8.0.40\t1\n");
+        Say("ssh-error", "");
+        using var board = new StatusBoard(NewCatalog().GetChecks);
+
+        Write(_app.PathOf("nothing-here"));
+        Assert.Equal((EStatusState.NotConfigured, EProblem.SshNotSetUp), (await CheckAsync())["far-1"]);
+
+        await NextAsync();
+        Write(dir);
+        Dictionary<string, (EStatusState, EProblem?)> states = await CheckAsync();
+        Assert.Equal((EStatusState.Online, null), states["here"]);
+        Assert.Equal((EStatusState.Online, null), states["far-1"]);
+        Assert.Equal((EStatusState.NotConfigured, EProblem.HostConfig), states["no-host"]);
+        Assert.Equal((EStatusState.NotConfigured, EProblem.TargetConfig), states["no-address"]);
+
+        await NextAsync();
+        Say("ssh-error", "me@far: Permission denied (publickey).");
+        File.Delete(_app.PathOf("ssh-calls"));
+        states = await CheckAsync();
+        Assert.Equal((EStatusState.Degraded, EProblem.KeyRefused), states["far-1"]);
+        Assert.Equal((EStatusState.Degraded, EProblem.KeyRefused), states["far-2"]);
+        Assert.Single(File.ReadAllLines(_app.PathOf("ssh-calls"))); // two databases, one refused login
+
+        await NextAsync();
+        Say("ssh-error", "");
+        Say("docker-error", "Error response from daemon: container 0a1b is not running");
+        states = await CheckAsync();
+        Assert.Equal((EStatusState.Offline, EProblem.Container), states["here"]);
+        Assert.Equal((EStatusState.Offline, EProblem.Container), states["far-2"]);
+
+        Dictionary<string, StatusItem> items = board.GetAll().ToDictionary(entry => entry.Item.Title, entry => entry.Item);
+        Assert.Equal((null, "p"), (items["here"].Host, items["here"].ServiceProject));
+        Assert.Equal(("far", null), (items["far-1"].Host, items["far-1"].ServiceProject));
+
+        // A login of the host is shared for a second.
+        static Task NextAsync() => Task.Delay(1100);
+
+        async Task<Dictionary<string, (EStatusState, EProblem?)>> CheckAsync()
+        {
+            board.Check(new CheckRequest(Ids: ["mysql/here", "mysql/far-1", "mysql/far-2", "mysql/no-host", "mysql/no-address"]));
+            await board.WaitAsync();
+            return board.GetAll().Where(entry => entry.Item.Group == EStatusGroup.Database).ToDictionary(entry => entry.Item.Title, entry => (entry.Result!.State, entry.Result.Problem));
+        }
+    }
+
+    private string WriteTool(string name, string script)
+    {
+        string path = _app.PathOf(name);
+        File.WriteAllText(path, $"#!/usr/bin/env bash\ncd '{_app.Root}'\n{script}\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        return path;
     }
 
     // ---- this PC ----
@@ -369,10 +461,11 @@ public sealed class StatusTests : IDisposable
         var ssh = new SshCommandBuilder(_app.Config);
         var commands = new MysqlCommands(ssh);
         var inspector = new MysqlInspector(_app.Config, commands, _app.Runner, _app.Tools, ssh);
+        var hosts = new SshProbe(_app.Config, ssh, _app.Runner);
         return new StatusCatalog(
             _app.Config,
-            new SshProbe(_app.Config, ssh, _app.Runner),
-            new MysqlProbe(_app.Config, commands, inspector, _app.Runner),
+            hosts,
+            new MysqlProbe(_app.Config, hosts, commands, inspector, new MysqlSessions(_app.Config, ssh, _app.Runner), _app.Runner),
             new LocalProbe(_app.Config, _app.Tools, KnownTools.All, _app.Runner, new ServiceManager(_app.Config, _app.Jobs, _app.Runner, _app.Tools)));
     }
 

@@ -90,8 +90,7 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
         {
             inspector.RequireTools(target);
             CapturedResult result = await runner.CaptureAsync(commands.Query(target, "SELECT 1"), TimeSpan.FromSeconds(20), cancellationToken);
-            checks.Add(new TargetCheck("Dump and restore", result.Succeeded, result.Succeeded ? "The mysql tools reach the server" : MysqlInspector.ExplainOutput(target,
-                result.TimedOut ? "no answer within 20 seconds" : result.StdErr.Trim() is { Length: > 0 } error ? error : $"exit code {result.ExitCode}")));
+            checks.Add(new TargetCheck("Dump and restore", result.Succeeded, result.Succeeded ? "The mysql tools reach the server" : inspector.Explain(target, result).Message));
         }
         catch (ApiException e)
         {

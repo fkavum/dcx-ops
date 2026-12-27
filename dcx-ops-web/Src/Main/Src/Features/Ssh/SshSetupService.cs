@@ -8,16 +8,18 @@ using Main.Features.Ssh.Contracts;
 namespace Main.Features.Ssh;
 
 /// <summary>Trust, install and test of the servers, and the state of it all.</summary>
+/// <param name="pcKnownHosts">Only read; another file in the tests.</param>
 public sealed class SshSetupService(
-    IConfigStore configStore, SshFolder folder, IProcessRunner runner, IToolResolver tools, ISshCommandBuilder commands, AppPaths paths)
+    IConfigStore configStore, SshFolder folder, IProcessRunner runner, IToolResolver tools, ISshCommandBuilder commands, AppPaths paths,
+    string pcKnownHosts = "~/.ssh/known_hosts")
 {
     private static readonly TimeSpan LocalTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>Longer than ssh's own ConnectTimeout, so that its message is seen.</summary>
     private static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>What the user was shown last, per host: exactly that is written when he confirms.</summary>
-    private readonly ConcurrentDictionary<string, (string KnownAs, IReadOnlyList<PublicKey> Keys)> _scans = new();
+    /// <summary>What the user was shown last, per host, and which of it is written when he confirms.</summary>
+    private readonly ConcurrentDictionary<string, (string KnownAs, IReadOnlyList<PublicKey> Shown, IReadOnlyList<PublicKey> ToTrust)> _scans = new();
 
     public SshStatus GetStatus()
     {
@@ -73,33 +75,27 @@ public sealed class SshSetupService(
         }
 
         string knownAs = HostKeys.NameOf(host);
-        _scans[hostName] = (knownAs, keys);
-
-        // Read only, and only as a hint: a key this PC has used before is most likely the right one.
-        string pcFile = AppPaths.Expand("~/.ssh/known_hosts");
-        IReadOnlyList<PublicKey> pcKeys = File.Exists(pcFile)
-            ? HostKeys.ParseAll((await runner.CaptureAsync(new ProcessSpec("ssh-keygen", "-F", knownAs, "-f", pcFile), LocalTimeout)).StdOut)
-            : [];
+        PcKnownHosts pc = await PcKnownHosts.CompareAsync(runner, AppPaths.Expand(pcKnownHosts), host, keys);
+        // A scan does not prove that the server has the private keys. So what this PC confirms does not vouch for the keys next to it.
+        _scans[hostName] = (knownAs, keys, pc.Verdict == EKnownByPc.Same ? keys.Where(key => pc.Keys[key] == EKnownByPc.Same).ToList() : keys);
 
         IReadOnlyList<PublicKey> trusted = HostKeys.Find(SshFolder.ReadOrEmpty(home.KnownHostsFile), knownAs);
-        return new HostScan(hostName, keys.Select(Describe).ToList(), trusted.Any(key => !keys.Contains(key)));
-
-        ScannedKey Describe(PublicKey key) => new(key.Type, key.Fingerprint,
-            pcKeys.Contains(key) ? EKnownByPc.Same : pcKeys.Any(known => known.Type == key.Type) ? EKnownByPc.Different : EKnownByPc.Unknown);
+        bool changed = trusted.Any(key => !keys.Contains(key));
+        return new HostScan(hostName, keys.Select(key => new ScannedKey(key.Type, key.Fingerprint, pc.Keys[key])).ToList(), changed, trusted.Count > 0 && !changed, pc.Verdict, pc.KnownAs);
     }
 
     /// <summary>Writes the keys of the last scan to the app's known_hosts, when they are the ones the user has seen.</summary>
     public Task TrustAsync(string hostName, IReadOnlyList<string> fingerprints) => folder.ChangeAsync(home =>
     {
         HostConfig host = configStore.Config.RequireSshHost(hostName);
-        if (!_scans.TryGetValue(hostName, out (string KnownAs, IReadOnlyList<PublicKey> Keys) scan)
+        if (!_scans.TryGetValue(hostName, out (string KnownAs, IReadOnlyList<PublicKey> Shown, IReadOnlyList<PublicKey> ToTrust) scan)
             || scan.KnownAs != HostKeys.NameOf(host)
-            || !scan.Keys.Select(key => key.Fingerprint).ToHashSet().SetEquals(fingerprints))
+            || !scan.Shown.Select(key => key.Fingerprint).ToHashSet().SetEquals(fingerprints))
         {
             throw ApiException.Conflict("These are not the keys of the last check. Check the host key again.");
         }
 
-        SshFiles.Write(home.KnownHostsFile, HostKeys.Replace(SshFolder.ReadOrEmpty(home.KnownHostsFile), scan.KnownAs, scan.Keys));
+        SshFiles.Write(home.KnownHostsFile, HostKeys.Replace(SshFolder.ReadOrEmpty(home.KnownHostsFile), scan.KnownAs, scan.ToTrust));
         _scans.TryRemove(hostName, out _);
         return Task.CompletedTask;
     });
@@ -125,8 +121,10 @@ public sealed class SshSetupService(
             "-o", "UpdateHostKeys=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none", "-o", "ConnectTimeout=10",
             ..await FindPcDestinationAsync(host), InstallScript.For(key, SshKeyService.Comment),
         ];
-        SshResult result = await RunAsync(new ProcessSpec("ssh", args), code => code == 0);
-        return result.Ok ? result : result with { Hint = "This PC's own ssh could not log in and install it. Use one of the commands below instead." };
+        SshResult result = await RunAsync(new ProcessSpec("ssh", args), host, code => code == 0);
+        return result.Ok || result.Problem is not (EProblem.KeyRefused or EProblem.SshFailed)
+            ? result
+            : result with { Hint = "This PC's own ssh cannot log in to the server without a password, so it could not add the key. Use one of the commands below instead.", Problem = null };
     }
 
     /// <summary>Logs in with the host's key and runs a harmless command.</summary>
@@ -138,30 +136,21 @@ public sealed class SshSetupService(
         RequireKey(home, host);
         // A git server has no shell: it greets and closes, GitHub with exit code 1. 255 is ssh's own failure.
         return host.Kind == EHostKind.Git
-            ? await RunAsync(new ProcessSpec("ssh", "-F", home.ConfigFile, "-o", "BatchMode=yes", "-T", host.Alias), code => code is >= 0 and not 255)
-            : await RunAsync(commands.BuildCommand(hostName, "hostname; uname -sr"), code => code == 0);
+            ? await RunAsync(new ProcessSpec("ssh", "-F", home.ConfigFile, "-o", "BatchMode=yes", "-T", host.Alias), host, code => code is >= 0 and not 255)
+            : await RunAsync(commands.BuildCommand(hostName, "hostname; uname -sr"), host, code => code == 0);
     }
 
-    private async Task<SshResult> RunAsync(ProcessSpec spec, Func<int, bool> isOk)
+    private async Task<SshResult> RunAsync(ProcessSpec spec, HostConfig host, Func<int, bool> isOk)
     {
         tools.Require(spec.Program);
         var watch = Stopwatch.StartNew();
         CapturedResult result = await runner.CaptureAsync(spec, RemoteTimeout);
         string output = (result.StdOut + result.StdErr).Trim();
         bool ok = !result.TimedOut && isOk(result.ExitCode);
+        SshFailure? failure = ok ? null : SshFailure.Explain(output, result.TimedOut, host);
         return new SshResult(ok, spec.Display, result.TimedOut ? $"{output}\nNo answer within {RemoteTimeout.TotalSeconds} seconds.".Trim() : output,
-            result.ExitCode, watch.ElapsedMilliseconds, ok ? null : Explain(output));
+            result.ExitCode, watch.ElapsedMilliseconds, failure?.Message, failure?.Problem);
     }
-
-    private static string? Explain(string output) => output switch
-    {
-        _ when output.Contains("REMOTE HOST IDENTIFICATION HAS CHANGED") => "The host answers with another key than the trusted one. Check the host key, and find out why it changed before trusting it.",
-        _ when output.Contains("Host key verification failed") => "The host key is not trusted yet. Use \"Trust host key\" first.",
-        _ when output.Contains("Permission denied") => "The host does not accept the key. Install the public key there, and check the user in the config.",
-        _ when output.Contains("Could not resolve") => "The address in the config is not known. Check it, and the network.",
-        _ when output.Contains("connect to host") => "The host is not reachable. Check address, port and network.",
-        _ => null,
-    };
 
     /// <summary>
     /// The PC's ssh config may have the login (key, jump host) under the same alias; then use that, otherwise the plain address.

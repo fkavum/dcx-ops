@@ -105,8 +105,9 @@ const query = (values: Record<string, string>) => `?${new URLSearchParams(values
 // Not on window focus: each of them asks a server that may be far away. "Refresh" asks again.
 const calm = { refetchOnWindowFocus: false, staleTime: 30_000 }
 
-export const useViewerServer = (target: string | null) =>
-  useQuery({ ...calm, queryKey: ['mysql', 'viewer', target, 'server'], queryFn: ({ signal }) => api.get<ViewerServer>(path(target!), signal), enabled: !!target })
+/** @param connect False: only what is known already. */
+export const useViewerServer = (target: string | null, connect = true) =>
+  useQuery({ ...calm, queryKey: ['mysql', 'viewer', target, 'server'], queryFn: ({ signal }) => api.get<ViewerServer>(path(target!), signal), enabled: !!target && connect })
 
 export const useObjects = (target: string | null, database: string | null) =>
   useQuery({

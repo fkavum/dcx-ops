@@ -1,4 +1,4 @@
-import { Anchor, Button, Group, Text, Tooltip } from '@mantine/core'
+import { Anchor, Box, Button, Group, Text, Tooltip } from '@mantine/core'
 import { useLocalStorage } from '@mantine/hooks'
 import { Link } from 'react-router-dom'
 import type { LogSourceConfig, ProjectConfig } from '../../api/types'
@@ -6,6 +6,7 @@ import { CollapsibleGroup } from '../../components/CollapsibleGroup'
 import { stateOf, useAutoCheck, useCheck, useStatus } from '../status/api'
 import { stateLabels } from '../status/states'
 import { StatusDot } from '../status/StatusDot'
+import { StatusReason } from '../status/StatusReason'
 import type { LogGroup } from './api'
 import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { describe, type LogRef } from './selection'
@@ -93,17 +94,22 @@ function SourceGroup({ project, group, opened, onToggle, isOpen, onOpen, onClose
       }
     >
       {problem && (
-        <Text fz="sm" mb={sources.length > 0 ? 6 : 0} c={unreachable && !group.problem ? 'red' : 'orange'}>
-          {problem}{' '}
-          {unreachable && !group.problem && (
-            <Button size="compact-xs" variant="subtle" loading={host?.checking} onClick={() => check.mutate({ ids: [host!.item.id] })}>
-              Check again
-            </Button>
+        <Box mb={sources.length > 0 ? 6 : 0}>
+          {unreachable && !group.problem ? (
+            <StatusReason message={problem} problem={host!.result?.problem} item={host!.item} color="red">
+              <Button size="compact-xs" variant="subtle" loading={host!.checking} onClick={() => check.mutate({ ids: [host!.item.id] })}>
+                Check again
+              </Button>
+            </StatusReason>
+          ) : (
+            <Text fz="sm" c="orange">
+              {problem}{' '}
+              <Anchor component={Link} to="/general/hosts" fz="xs">
+                Hosts / SSH
+              </Anchor>
+            </Text>
           )}
-          <Anchor component={Link} to="/general/hosts" fz="xs">
-            Hosts / SSH
-          </Anchor>
-        </Text>
+        </Box>
       )}
       {sources.length === 0 ? (
         <Text c="dimmed" fz="sm">

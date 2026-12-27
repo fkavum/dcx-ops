@@ -33,6 +33,19 @@ All four combinations work the same way. What runs for a dump:
   line, job file or output.
 - `direct` ignores `my.cnf` (`--no-defaults`) and always uses TCP. TLS options cannot be configured.
 
+### State
+
+Every target shows what the [Status](status.md) feature found (the pages have no check of their own): state, time, age, and when it does not work the reason,
+a link to where it is solved and **What does this mean?**. ↻ checks one, **Check all** the listed ones, a group's bar says how many are online. Opening the page checks what is
+older than the interval of the Status pages, and at once what did not work the last time.
+
+- A target that is known not to work has Browse, Dump and Restore disabled. **Try anyway** enables them for this target until the page is left. Not checked, or a check
+  that could not tell, disables nothing.
+- A missing database disables nothing either: the others can be browsed, and a restore creates it.
+- The lists in Compare and Restore show the state of each target. A target that is down can be chosen; the reason then stands there, and nothing connects before
+  **Try anyway**.
+- The viewer runs the check next to its first connection and shows whichever reason comes first, after about 5 seconds at most when a host is silent.
+
 ## Viewer
 
 **Browse** on a target: its databases, tables, views, triggers, routines and events; rows with paging, sorting and filters; structure

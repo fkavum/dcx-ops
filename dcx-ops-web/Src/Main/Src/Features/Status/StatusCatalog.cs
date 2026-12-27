@@ -46,16 +46,22 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
         new StatusItem($"host/{host.Name}", EStatusGroup.Host, host.Name, $"ssh {host.User}@{host.Address}:{host.Port}")
         {
             Projects = config.Projects.Where(project => Uses(config, project, host.Name)).Select(project => project.Id).ToList(),
+            Host = host.Name,
         },
         cancellationToken => ssh.CheckAsync(host, cancellationToken));
 
     private StatusCheck GetDatabase(AppConfig config, MysqlTargetConfig target)
     {
+        bool isLocal = config.IsLocalHost(target.Host);
+        List<ProjectConfig> projects = config.Projects.Where(project => project.Databases.Contains(target.Name)).ToList();
         string place = target.Mode == EMysqlMode.Container ? $"container {target.Container}" : $"{target.Address}:{target.Port}";
         return StatusCheck.For(
-            new StatusItem($"mysql/{target.Name}", EStatusGroup.Database, target.Name, $"SELECT 1 · {place} on {(config.IsLocalHost(target.Host) ? "this PC" : target.Host)}")
+            new StatusItem($"mysql/{target.Name}", EStatusGroup.Database, target.Name, $"SELECT 1 · {place} on {(isLocal ? "this PC" : target.Host)}")
             {
-                Projects = config.Projects.Where(project => project.Databases.Contains(target.Name)).Select(project => project.Id).ToList(),
+                Projects = projects.Select(project => project.Id).ToList(),
+                Host = isLocal ? null : target.Host,
+                ServiceProject = !isLocal || target.Mode != EMysqlMode.Container ? null
+                    : projects.Concat(config.Projects).FirstOrDefault(project => project.Services.Any(service => service.Container == target.Container))?.Id,
             },
             cancellationToken => mysql.CheckAsync(target, cancellationToken));
     }

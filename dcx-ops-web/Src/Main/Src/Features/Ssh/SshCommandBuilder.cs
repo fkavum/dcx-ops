@@ -31,15 +31,17 @@ public sealed class SshCommandBuilder(IConfigStore configStore) : ISshCommandBui
         string? key = home.KeyOf(host);
         if (!File.Exists(home.ConfigFile) || key == null)
         {
-            throw ApiException.Conflict("The app's own ssh is not set up yet. Add a key and set up the host on General / Hosts / SSH.");
+            throw NotSetUp("The app's own ssh is not set up yet. Add a key and set up the host on General / Hosts / SSH.");
         }
 
         if (!File.Exists(home.KeyFile(key)))
         {
-            throw ApiException.Conflict($"Host \"{host.Name}\" uses the key \"{key}\", which does not exist. Choose another one on General / Hosts / SSH.");
+            throw NotSetUp($"Host \"{host.Name}\" uses the key \"{key}\", which does not exist. Choose another one on General / Hosts / SSH.");
         }
 
         // ssh hands its last argument to the login shell of the remote user, which may be zsh or fish: hence bash explicitly.
         return new ProcessSpec("ssh", "-F", home.ConfigFile, "-o", "BatchMode=yes", host.Alias, $"{RemotePath} bash -c {Shell.Quote(shellCommand)}");
+
+        static ApiException NotSetUp(string message) => new(StatusCodes.Status409Conflict, message) { Problem = EProblem.SshNotSetUp };
     }
 }

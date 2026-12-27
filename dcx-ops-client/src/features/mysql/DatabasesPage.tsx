@@ -44,7 +44,7 @@ function Overview({ config, project, base }: DatabasesPageProps & { base: string
   const refresh = useRefreshMysql()
   const jobs = useJobs({ project: project?.id })
   const [dumping, setDumping] = useState<TargetInfo>()
-  const [restoring, setRestoring] = useState<{ dump?: Dump; target?: TargetInfo }>()
+  const [restoring, setRestoring] = useState<{ dump?: Dump; target?: TargetInfo; tryAnyway?: boolean }>()
 
   const shown = (targets.data ?? []).filter((target) => !project || target.projects.includes(project.id))
   const showJob = (job: JobInfo) => navigate(`${base}/jobs/${job.id}`)
@@ -65,7 +65,7 @@ function Overview({ config, project, base }: DatabasesPageProps & { base: string
         base={base}
         targets={shown}
         onDump={setDumping}
-        onRestore={(target) => setRestoring({ target })}
+        onRestore={(target, tryAnyway) => setRestoring({ target, tryAnyway })}
       />
       <DumpsPanel
         all={all}
@@ -84,7 +84,7 @@ function Overview({ config, project, base }: DatabasesPageProps & { base: string
         />
       </Panel>
 
-      {dumping && <DumpDialog target={dumping} bucket={all.bucket} onStarted={showJob} onClose={() => setDumping(undefined)} />}
+      {dumping && <DumpDialog target={dumping} base={base} bucket={all.bucket} onStarted={showJob} onClose={() => setDumping(undefined)} />}
       {restoring && (
         <RestoreDialog
           dump={restoring.dump}
@@ -92,6 +92,8 @@ function Overview({ config, project, base }: DatabasesPageProps & { base: string
           dumps={all.dumps}
           targets={targets.data ?? []}
           projectId={project?.id}
+          base={base}
+          tryAnyway={restoring.tryAnyway}
           onStarted={showJob}
           onClose={() => setRestoring(undefined)}
         />

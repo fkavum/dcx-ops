@@ -208,3 +208,32 @@ body,
 .collapsible-group-body {
   padding: 2px 12px 10px 30px;
 }
+
+.status-reason-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+
+.status-reason-more {
+  color: var(--mantine-color-dimmed);
+  font-size: 12px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.setup-steps {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.setup-steps [data-state='now'] {
+  font-weight: 600;
+}
+
+.setup-steps [data-state='later'] {
+  color: var(--mantine-color-dimmed);
+}

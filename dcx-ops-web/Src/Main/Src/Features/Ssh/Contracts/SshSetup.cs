@@ -1,3 +1,4 @@
+using Main.Core.Common;
 using Main.Core.Config;
 
 namespace Main.Features.Ssh.Contracts;
@@ -43,11 +44,14 @@ public enum EKnownByPc
 
 public sealed record ScannedKey(string Type, string Fingerprint, EKnownByPc KnownByPc);
 
-/// <param name="Changed">The host is trusted already, with other keys.</param>
-public sealed record HostScan(string HostName, IReadOnlyList<ScannedKey> Keys, bool Changed);
+/// <param name="Changed">The app trusts the host already, with other keys.</param>
+/// <param name="Trusted">The app trusts the host already, and nothing has changed.</param>
+/// <param name="Verdict">What this PC's own known_hosts says about the server as a whole.</param>
+/// <param name="KnownAs">The name or address it has there, when it can be told.</param>
+public sealed record HostScan(string HostName, IReadOnlyList<ScannedKey> Keys, bool Changed, bool Trusted, EKnownByPc Verdict, string? KnownAs);
 
-/// <param name="Hint">What to do about it, when known.</param>
-public sealed record SshResult(bool Ok, string Command, string Output, int ExitCode, long Milliseconds, string? Hint);
+/// <param name="Hint">What it means and what to do about it, when known.</param>
+public sealed record SshResult(bool Ok, string Command, string Output, int ExitCode, long Milliseconds, string? Hint, EProblem? Problem = null);
 
 public sealed record KeyNameRequest(string? Name);
 

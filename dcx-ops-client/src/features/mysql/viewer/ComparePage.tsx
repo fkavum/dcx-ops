@@ -1,4 +1,4 @@
-import { Anchor, Badge, Button, Group, Select, Switch, Text } from '@mantine/core'
+import { Anchor, Badge, Box, Button, Group, Select, Switch, Text } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -9,6 +9,8 @@ import { ErrorNote } from '../../../components/ErrorNote'
 import { Page } from '../../../components/Page'
 import { Panel } from '../../../components/Panel'
 import { useTargets, type TargetInfo } from '../api'
+import { useTargetChecks, useTargetGate, useTargetStates } from '../state'
+import { TargetNotice, TargetOption } from '../TargetState'
 import { countRows, getChecksum, useObjects, useViewerServer, type ViewerTable } from './api'
 import type { Place } from './links'
 
@@ -36,6 +38,9 @@ export function ComparePage({ base, projectId }: { base: string; projectId?: str
   }
   const left = place('left')
   const right = place('right')
+  useTargetChecks((targets.data ?? []).filter(({ projects }) => !projectId || projects.includes(projectId)).map(({ name }) => name))
+  const gates = { left: useTargetGate(left?.target ?? null, 'browse'), right: useTargetGate(right?.target ?? null, 'browse') }
+  const isBlocked = gates.left.isBlocked || gates.right.isBlocked
   const choose = (side: Side, target: string, database: string) => {
     const next = new URLSearchParams(params)
     next.set(side, target)
@@ -59,10 +64,12 @@ export function ComparePage({ base, projectId }: { base: string; projectId?: str
     >
       <ErrorNote error={targets.error} />
       <Group align="flex-start" grow>
-        <Picker title="Left" place={left} targets={targets.data ?? []} projectId={projectId} onChange={(target, database) => choose('left', target, database)} />
-        <Picker title="Right" place={right} targets={targets.data ?? []} projectId={projectId} onChange={(target, database) => choose('right', target, database)} />
+        <Picker title="Left" base={base} gate={gates.left} place={left} targets={targets.data ?? []} projectId={projectId} onChange={(target, database) => choose('left', target, database)} />
+        <Picker title="Right" base={base} gate={gates.right} place={right} targets={targets.data ?? []} projectId={projectId} onChange={(target, database) => choose('right', target, database)} />
       </Group>
-      {left && right ? (
+      {left && right && isBlocked ? (
+        <EmptyState title="Not compared">One of the databases cannot be used; the reason is above.</EmptyState>
+      ) : left && right ? (
         <Comparison key={JSON.stringify([left, right])} base={base} left={left} right={right} />
       ) : (
         <EmptyState title="Choose two databases">For example the database a dump was taken from, and the one it was restored into.</EmptyState>
@@ -73,14 +80,18 @@ export function ComparePage({ base, projectId }: { base: string; projectId?: str
 
 interface PickerProps {
   title: string
+  /** URL of the Databases page. */
+  base: string
+  gate: ReturnType<typeof useTargetGate>
   place: Place | null
   targets: TargetInfo[]
   projectId?: string
   onChange: (target: string, database: string) => void
 }
 
-function Picker({ title, place, targets, projectId, onChange }: PickerProps) {
-  const server = useViewerServer(place?.target ?? null)
+function Picker({ title, base, gate, place, targets, projectId, onChange }: PickerProps) {
+  const server = useViewerServer(place?.target ?? null, !gate.isBlocked)
+  const stateOfTarget = useTargetStates()
   const target = targets.find(({ name }) => name === place?.target)
   const names = server.data?.databases.map(({ name }) => name) ?? []
   const own = targets.filter(({ projects }) => projectId && projects.includes(projectId))
@@ -95,6 +106,7 @@ function Picker({ title, place, targets, projectId, onChange }: PickerProps) {
           searchable
           allowDeselect={false}
           data={own.length > 0 ? [{ group: 'This project', items: options(own) }, { group: 'Others', items: options(others) }] : options(others)}
+          renderOption={({ option }) => <TargetOption label={option.label} entry={stateOfTarget(option.value)} />}
           value={place?.target ?? null}
           onChange={(name) => name && onChange(name, targets.find((item) => item.name === name)!.database)}
         />
@@ -109,7 +121,19 @@ function Picker({ title, place, targets, projectId, onChange }: PickerProps) {
           onChange={(database) => database && place && onChange(place.target, database)}
         />
       </Group>
-      <ErrorNote error={server.error} />
+      {(gate.isBlocked || server.error) && (
+        <Box mt="sm">
+          <TargetNotice
+            entry={gate.entry}
+            base={base}
+            error={gate.isBlocked ? undefined : server.error}
+            onTry={() => {
+              gate.tryAnyway()
+              if (server.error) void server.refetch()
+            }}
+          />
+        </Box>
+      )}
     </Panel>
   )
 }

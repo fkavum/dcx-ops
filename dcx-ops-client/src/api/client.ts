@@ -1,10 +1,30 @@
+/** Twin of EProblem.cs. features/status/problems.ts has an explanation and a next step for each. */
+export type Problem =
+  | 'hostConfig'
+  | 'hostOffline'
+  | 'sshNotSetUp'
+  | 'hostNotTrusted'
+  | 'hostKeyChanged'
+  | 'keyRefused'
+  | 'sshFailed'
+  | 'targetConfig'
+  | 'program'
+  | 'docker'
+  | 'container'
+  | 'server'
+  | 'login'
+  | 'database'
+
 /** Failed request; `message` is the backend's {"error": …} text and can be shown as it is. */
 export class ApiError extends Error {
   status: number
+  /** When it is one of the known ones. */
+  problem?: Problem
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, problem?: Problem) {
     super(message)
     this.status = status
+    this.problem = problem
   }
 }
 
@@ -24,18 +44,19 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
 
   const text = await response.text()
   if (!response.ok) {
-    throw new ApiError(response.status, errorMessage(text) ?? `${response.status} ${response.statusText}`)
+    const { message, problem } = readError(text)
+    throw new ApiError(response.status, message ?? `${response.status} ${response.statusText}`, problem)
   }
   return (text ? JSON.parse(text) : undefined) as T
 }
 
-function errorMessage(text: string): string | undefined {
+function readError(text: string): { message?: string; problem?: Problem } {
   try {
     const body = JSON.parse(text)
     // {"error"} is ours; {"errors": {field: [..]}} is what ASP.NET answers when a request body does not bind.
-    return body.error ?? (body.errors && Object.values(body.errors).flat().join(' ')) ?? body.title
+    return { message: body.error ?? (body.errors && Object.values(body.errors).flat().join(' ')) ?? body.title, problem: body.problem ?? undefined }
   } catch {
-    return undefined
+    return {}
   }
 }
 

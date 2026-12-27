@@ -1,12 +1,16 @@
 import { Anchor, Badge, Button, Group, Tabs, Text } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/EmptyState'
 import { EnvironmentTag } from '../../../components/EnvironmentTag'
 import { isProduction } from '../../../components/environments'
 import { ErrorNote } from '../../../components/ErrorNote'
 import { Page } from '../../../components/Page'
+import { useAutoCheck, useCheck } from '../../status/api'
 import { useTargets } from '../api'
+import { statusIdOf, useTargetGate } from '../state'
+import { TargetNotice } from '../TargetState'
 import { useObjects, useViewerServer, type RoutineKind } from './api'
 import { DataTab } from './DataTab'
 import { ObjectList, type Selection } from './ObjectList'
@@ -21,7 +25,15 @@ export function ViewerPage({ base }: { base: string }) {
   const targets = useTargets()
   const client = useQueryClient()
   const target = targets.data?.find((item) => item.name === name)
-  const server = useViewerServer(target ? name : null)
+  // The check runs next to the first connection: whichever knows first that nothing answers ends the waiting.
+  useAutoCheck({ ids: [statusIdOf(name)] })
+  const gate = useTargetGate(name, 'browse', (useLocation().state as { tryAnyway?: boolean } | null)?.tryAnyway)
+  const server = useViewerServer(target ? name : null, !gate.isBlocked)
+  const isDown = !server.data && (gate.isBlocked || !!server.error)
+  const { mutate: check } = useCheck()
+  useEffect(() => {
+    if (server.error) check({ ids: [statusIdOf(name)] }) // so that the other pages know it too
+  }, [server.error, name, check])
   const database = params.get('database') ?? target?.database ?? ''
   const objects = useObjects(server.data ? name : null, database)
 
@@ -66,9 +78,20 @@ export function ViewerPage({ base }: { base: string }) {
         </>
       }
     >
-      <ErrorNote error={targets.error ?? server.error} />
+      <ErrorNote error={targets.error} />
+      {target && isDown && (
+        <TargetNotice
+          entry={gate.entry}
+          base={base}
+          error={gate.isBlocked ? undefined : server.error}
+          onTry={() => {
+            gate.tryAnyway()
+            if (server.error) void server.refetch()
+          }}
+        />
+      )}
       {targets.data && !target && <EmptyState title={`There is no target ${name}`}>It may have been renamed or removed.</EmptyState>}
-      {server.isLoading && (
+      {server.isLoading && !isDown && (
         <Text c="dimmed" fz="sm">
           Connecting…
         </Text>

@@ -4,6 +4,7 @@ import { formatTime } from '../../components/format'
 import { stateOf, useCheck, type StatusEntry } from './api'
 import { formatAge, stateColors, stateLabels } from './states'
 import { StatusDot } from './StatusDot'
+import { StatusReason } from './StatusReason'
 import { useNow } from './useNow'
 
 interface StatusTableProps {
@@ -48,11 +49,7 @@ export function StatusTable({ entries, prefix }: StatusTableProps) {
       key: 'message',
       title: 'Result',
       width: '40%',
-      render: ({ result }) => (
-        <Text fz="sm" style={{ overflowWrap: 'anywhere' }}>
-          {result?.message}
-        </Text>
-      ),
+      render: ({ item, result }) => result && <StatusReason message={result.message} problem={result.problem} item={item} />,
     },
     {
       key: 'latency',

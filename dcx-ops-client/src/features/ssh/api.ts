@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '../../api/client'
+import { api, type Problem } from '../../api/client'
 import type { HostKind } from '../../api/types'
 
 // Twins of Features/Ssh/Contracts/SshSetup.cs; the fields are explained there.
@@ -48,10 +48,25 @@ export interface SshStatus {
   dcx: DcxInfo
 }
 
+export type KnownByPc = 'same' | 'different' | 'unknown'
+
+export interface ScannedKey {
+  type: string
+  fingerprint: string
+  knownByPc: KnownByPc
+}
+
 export interface HostScan {
   hostName: string
-  keys: { type: string; fingerprint: string; knownByPc: 'same' | 'different' | 'unknown' }[]
+  keys: ScannedKey[]
+  /** The app trusts the host already, with other keys. */
   changed: boolean
+  /** The app trusts the host already, and nothing has changed. */
+  trusted: boolean
+  /** What this PC's own known_hosts says. */
+  verdict: KnownByPc
+  /** The name or address it has there. */
+  knownAs: string | null
 }
 
 export interface SshResult {
@@ -60,7 +75,9 @@ export interface SshResult {
   output: string
   exitCode: number
   milliseconds: number
+  /** What it means, in a sentence. */
   hint: string | null
+  problem: Problem | null
 }
 
 /** Key files as text or as paths on this PC; the public part may be left out. */

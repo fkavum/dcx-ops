@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocalStorage } from '@mantine/hooks'
 import { useEffect } from 'react'
-import { api } from '../../api/client'
+import { api, type Problem } from '../../api/client'
+
+export type { Problem }
 
 // Twin of Features/Status/StatusContracts.cs
 
@@ -18,10 +20,22 @@ export interface StatusEntry {
     /** Project ids. */
     projects: string[]
     environment: string | null
+    /** Of a host, and of a database on one: the name of the host. */
+    host: string | null
+    /** The project whose Services page can start the container of this database. */
+    serviceProject: string | null
   }
   checking: boolean
   /** Null until the first check has finished. */
-  result: { state: StatusState; message: string; latencyMs: number | null; certificateDays: number | null; checkedAt: string } | null
+  result: {
+    state: StatusState
+    message: string
+    latencyMs: number | null
+    certificateDays: number | null
+    /** Null when it works, or the reason is not a known one. */
+    problem: Problem | null
+    checkedAt: string
+  } | null
 }
 
 export const stateOf = (entry: StatusEntry): StatusState => entry.result?.state ?? 'unknown'
@@ -57,6 +71,16 @@ export function useCheck() {
       client.setQueryData(statusKey, entries)
     },
   })
+}
+
+/** After a change on a host: the host and the databases on it. */
+export function useCheckHost() {
+  const client = useQueryClient()
+  const { mutate } = useCheck()
+  return async (host: string) => {
+    const entries = await client.fetchQuery({ queryKey: statusKey, queryFn: () => api.get<StatusEntry[]>('/status') })
+    mutate({ ids: entries.filter(({ item }) => item.host === host).map(({ item }) => item.id) })
+  }
 }
 
 /** Minutes between automatic checks, '0' = paused. The same in every tab of the browser. */

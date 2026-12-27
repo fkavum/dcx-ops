@@ -23,7 +23,9 @@ public sealed record PublicKey(string Type, string Data)
 public static class HostKeys
 {
     /// <summary>How ssh names the host in known_hosts.</summary>
-    public static string NameOf(HostConfig host) => host.Port == 22 ? host.Address!.ToLowerInvariant() : $"[{host.Address!.ToLowerInvariant()}]:{host.Port}";
+    public static string NameOf(HostConfig host) => NameOf(host.Address!, host.Port);
+
+    public static string NameOf(string address, int port) => port == 22 ? address.ToLowerInvariant() : $"[{address.ToLowerInvariant()}]:{port}";
 
     /// <summary>All keys in the text, whatever host they are for. Skips comments and @markers.</summary>
     public static IReadOnlyList<PublicKey> ParseAll(string text) => Lines(text).Select(line => line.Key).ToList();
@@ -40,7 +42,7 @@ public static class HostKeys
         return string.Concat(others.Concat(keys.Select(key => $"{host} {key.Type} {key.Data}")).Select(line => line + "\n"));
     }
 
-    private static IEnumerable<(string Host, PublicKey Key)> Lines(string text)
+    public static IEnumerable<(string Host, PublicKey Key)> Lines(string text)
     {
         foreach (string line in text.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0 && line[0] is not ('#' or '@')))
         {

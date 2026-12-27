@@ -4,21 +4,26 @@ import type { JobInfo } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
 import { formatBytes } from '../../components/format'
 import { useDatabases, useStartJob, useTables, type DumpRequest, type S3Status, type TargetInfo } from './api'
+import { useTargetStates } from './state'
+import { TargetNotice } from './TargetState'
 
 interface DumpDialogProps {
   target: TargetInfo
   bucket: S3Status | undefined
+  /** URL of the Databases page. */
+  base: string
   onStarted: (job: JobInfo) => void
   onClose: () => void
 }
 
 /** Mounted per opening. */
-export function DumpDialog({ target, bucket, onStarted, onClose }: DumpDialogProps) {
+export function DumpDialog({ target, bucket, base, onStarted, onClose }: DumpDialogProps) {
   const [database, setDatabase] = useState(target.database)
   const [tables, setTables] = useState<string[]>([])
   const [schemaOnly, setSchemaOnly] = useState(false)
   const [upload, setUpload] = useState(false)
   const server = useDatabases(target.name)
+  const entry = useTargetStates()(target.name)
   const info = server.data?.databases.find(({ name }) => name === database)
   const tableList = useTables(target.name, info ? database : null)
   const start = useStartJob<DumpRequest>('dump', onStarted)
@@ -36,7 +41,7 @@ export function DumpDialog({ target, bucket, onStarted, onClose }: DumpDialogPro
             {target.where}
             {server.data && ` · MySQL ${server.data.version}`}
           </Text>
-          <ErrorNote error={server.error ?? tableList.error} />
+          {server.error ? <TargetNotice entry={entry} base={base} error={server.error} onTry={() => void server.refetch()} /> : <ErrorNote error={tableList.error} />}
           <Select
             label="Database"
             data={[...new Set([database, ...(server.data?.databases ?? []).map(({ name }) => name)])]}

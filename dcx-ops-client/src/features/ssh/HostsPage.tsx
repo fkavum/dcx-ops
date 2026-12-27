@@ -1,6 +1,7 @@
-import { Alert, Badge, Button, Code, Group, List, Stack, Text } from '@mantine/core'
+import { Alert, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import type { HostConfig } from '../../api/types'
 import type { GeneralSectionProps } from '../../app/sections'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
@@ -8,13 +9,17 @@ import { DataTable, type Column } from '../../components/DataTable'
 import { ErrorNote } from '../../components/ErrorNote'
 import { Page } from '../../components/Page'
 import { Panel } from '../../components/Panel'
+import { useAutoCheck, useCheckHost, useStatus } from '../status/api'
+import { StatusReason } from '../status/StatusReason'
 import { AliasPanel } from './AliasPanel'
 import { DcxPanel } from './DcxPanel'
 import { HostDialog } from './HostDialog'
 import { InstallDialog } from './InstallDialog'
 import { KeysPanel } from './KeysPanel'
 import { ResultNote } from './ResultNote'
-import { scanHost, testHost, useSshChanges, useSshStatus, type HostScan, type SshHostStatus, type SshStatus } from './api'
+import { SetupDialog } from './SetupDialog'
+import { TrustDialog } from './TrustQuestion'
+import { scanHost, testHost, useSshChanges, useSshStatus, type SshHostStatus, type SshStatus } from './api'
 
 export default function HostsPage({ config }: GeneralSectionProps) {
   const status = useSshStatus()
@@ -31,7 +36,19 @@ export default function HostsPage({ config }: GeneralSectionProps) {
 function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
   const { writeConfig, removeHost } = useSshChanges()
   const [installing, setInstalling] = useState<string>()
+  const [settingUp, setSettingUp] = useState<string>()
   const [editing, setEditing] = useState<{ host?: HostConfig }>()
+  useAutoCheck({ ids: status.hosts.map(({ name }) => `host/${name}`) })
+
+  const entries = useStatus().data ?? []
+  const hasChanged = (host: SshHostStatus) => entries.some(({ item, result }) => item.id === `host/${host.name}` && result?.problem === 'hostKeyChanged')
+
+  // Messages on other pages link to ?setup=<host> and ?edit=<host>.
+  const [params, setParams] = useSearchParams()
+  const linked = hosts.find(({ name }) => name === params.get('edit'))
+  const leaveLink = () => params.size > 0 && setParams({}, { replace: true })
+  const hostToSetUp = status.hosts.find(({ name }) => name === (params.get('setup') ?? settingUp))
+  const publicKeyOf = (host: SshHostStatus | undefined) => status.keys.find((key) => key.name === host?.key)?.publicKey ?? ''
   const [removing, setRemoving] = useState<string>()
   const stale = status.keys.length > 0 && !status.configUpToDate
   const exampleHost = status.hosts.find((host) => !host.git)?.alias ?? 'my-server'
@@ -57,23 +74,31 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
     },
     {
       key: 'state',
-      title: 'Host key',
-      width: 110,
+      title: 'Server',
+      width: 120,
       render: (host) =>
-        host.problem ? null : (
+        host.problem ? null : hasChanged(host) ? (
+          <Badge tt="none" color="red" title="It answers with another key than the one you trusted">
+            has changed
+          </Badge>
+        ) : (
           <Badge
             tt="none"
             color={host.trustedKeys.length > 0 ? 'teal' : 'orange'}
-            title={host.trustedKeys.map((key) => `${key.type} ${key.fingerprint}`).join('\n')}
+            title={
+              host.trustedKeys.length > 0
+                ? `You confirmed that this is the right server.\n${host.trustedKeys.map((key) => `${key.type} ${key.fingerprint}`).join('\n')}`
+                : 'The app does not log in before you have confirmed once that it is the right server.'
+            }
           >
-            {host.trustedKeys.length > 0 ? 'trusted' : 'not trusted'}
+            {host.trustedKeys.length > 0 ? 'trusted' : 'not trusted yet'}
           </Badge>
         ),
     },
     {
       key: 'key',
-      title: 'Key',
-      width: 130,
+      title: 'App’s key',
+      width: 120,
       render: (host) =>
         host.key === null ? (
           <Text fz="sm" c="dimmed">
@@ -95,7 +120,7 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
             {host.problem}
           </Text>
         ) : (
-          <HostActions key={`${host.key} ${host.target}`} host={host} onInstall={() => setInstalling(host.name)} />
+          <HostActions key={`${host.key} ${host.target}`} host={host} onInstall={() => setInstalling(host.name)} onSetUp={() => setSettingUp(host.name)} />
         ),
     },
     {
@@ -137,7 +162,7 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
       <Panel
         flush
         title="Hosts"
-        hint="For each: trust the host key, install the public key, test."
+        hint="“Set up…” does all of it in order: trust the server, install the app’s key there, test"
         actions={<Button onClick={() => setEditing({})}>Add host…</Button>}
       >
         <DataTable columns={columns} rows={status.hosts} rowKey={(host) => host.name} empty="No servers yet." />
@@ -148,10 +173,26 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
 
       <InstallDialog
         host={status.hosts.find((host) => host.name === installing)}
-        publicKey={status.keys.find((key) => key.name === status.hosts.find((host) => host.name === installing)?.key)?.publicKey ?? ''}
+        publicKey={publicKeyOf(status.hosts.find((host) => host.name === installing))}
         onClose={() => setInstalling(undefined)}
       />
-      <HostDialog opened={!!editing} host={editing?.host} keys={status.keys} onClose={() => setEditing(undefined)} />
+      <SetupDialog
+        host={hostToSetUp}
+        publicKey={publicKeyOf(hostToSetUp)}
+        onClose={() => {
+          setSettingUp(undefined)
+          leaveLink()
+        }}
+      />
+      <HostDialog
+        opened={!!editing || !!linked}
+        host={linked ?? editing?.host}
+        keys={status.keys}
+        onClose={() => {
+          setEditing(undefined)
+          leaveLink()
+        }}
+      />
       <ConfirmDialog
         opened={!!removing}
         title={`Remove ${removing}`}
@@ -166,75 +207,53 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
   )
 }
 
-function HostActions({ host, onInstall }: { host: SshHostStatus; onInstall: () => void }) {
-  const { trust } = useSshChanges()
+function HostActions({ host, onInstall, onSetUp }: { host: SshHostStatus; onInstall: () => void; onSetUp: () => void }) {
+  const checkHost = useCheckHost()
   const scan = useMutation({ mutationFn: () => scanHost(host.name) })
-  const test = useMutation({ mutationFn: () => testHost(host.name) })
-  const trusted = host.trustedKeys.length > 0
+  const test = useMutation({ mutationFn: () => testHost(host.name), onSuccess: () => checkHost(host.name) })
+  const entry = useStatus().data?.find(({ item }) => item.id === `host/${host.name}`)
+  const isTrusted = host.trustedKeys.length > 0
+  const isReady = entry?.result?.state === 'online'
 
   return (
     <Stack gap="xs">
       <Group gap="xs">
-        <Button variant={trusted ? 'default' : 'light'} loading={scan.isPending} onClick={() => scan.mutate()}>
-          {trusted ? 'Check host key' : 'Trust host key'}
+        <Button variant={isReady ? 'default' : 'filled'} aria-label={`Set up ${host.name}`} onClick={onSetUp}>
+          Set up…
         </Button>
-        <Button variant="default" disabled={!host.hasKey} onClick={onInstall}>
+        <Button variant="default" loading={scan.isPending} title="Shows the key the server answers with, and whether it is the one you know" onClick={() => scan.mutate()}>
+          {isTrusted ? 'Check host key' : 'Trust host key'}
+        </Button>
+        <Button variant="default" disabled={!host.hasKey} title="Puts the app’s public key on the server, so that it lets the app in" onClick={onInstall}>
           Install key
         </Button>
-        <Button variant="default" disabled={!host.hasKey} loading={test.isPending} onClick={() => test.mutate()}>
+        <Button variant="default" disabled={!host.hasKey} loading={test.isPending} title="Logs in with the app’s key" onClick={() => test.mutate()}>
           Test
         </Button>
       </Group>
       <ErrorNote error={scan.error ?? test.error} />
-      {test.data && !test.isPending && <ResultNote result={test.data} />}
-
-      <ConfirmDialog
-        opened={!!scan.data}
-        title={`Host key of ${host.name}`}
-        confirmLabel="Trust"
-        danger={scan.data?.changed || scan.data?.keys.some((key) => key.knownByPc === 'different')}
-        onConfirm={() => trust.mutateAsync(scan.data!)}
+      {test.data && !test.isPending ? (
+        <ResultNote result={test.data} />
+      ) : (
+        entry?.result && (
+          <StatusReason
+            message={entry.result.message}
+            problem={entry.result.problem}
+            item={entry.item}
+            color={isReady ? 'teal' : 'orange'}
+            size="xs"
+          />
+        )
+      )}
+      <TrustDialog
+        host={host}
+        scan={scan.data}
+        onTrusted={() => {
+          scan.reset()
+          void checkHost(host.name)
+        }}
         onClose={() => scan.reset()}
-      >
-        {scan.data && <ScannedKeys scan={scan.data} target={host.target} />}
-      </ConfirmDialog>
-    </Stack>
-  )
-}
-
-function ScannedKeys({ scan, target }: { scan: HostScan; target: string | null }) {
-  return (
-    <Stack gap="xs">
-      {scan.changed && (
-        <Alert color="red" py="xs">
-          The host used to answer with another key. Trust the new one only if you know why it changed, e.g. a reinstalled server.
-        </Alert>
-      )}
-      <Text fz="sm">{target} answers with these keys. Compare a fingerprint with one you have from the server itself:</Text>
-      <List fz="sm" spacing={6}>
-        {scan.keys.map((key) => (
-          <List.Item key={key.fingerprint}>
-            {key.type}
-            <br />
-            <Code>{key.fingerprint}</Code>
-            {key.knownByPc === 'same' && (
-              <Text fz="xs" c="teal">
-                the same as in this PC's own known_hosts
-              </Text>
-            )}
-            {key.knownByPc === 'different' && (
-              <Text fz="xs" c="red">
-                not the key in this PC's own known_hosts
-              </Text>
-            )}
-          </List.Item>
-        ))}
-      </List>
-      {target?.endsWith('@github.com') && (
-        <a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints" target="_blank" rel="noreferrer">
-          GitHub's published fingerprints
-        </a>
-      )}
+      />
     </Stack>
   )
 }

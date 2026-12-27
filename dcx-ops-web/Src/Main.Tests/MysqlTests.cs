@@ -431,7 +431,8 @@ public sealed class MysqlTests : IDisposable
     {
         File.WriteAllText(_app.PathOf("mode"), "DOWN");
         ApiException e = await Assert.ThrowsAsync<ApiException>(() => _inspector.DescribeAsync(_inspector.Get(target), default));
-        Assert.Equal($"{target}: container db is not running. Start it first.", e.Message);
+        Assert.Equal($"{target}: Container db is stopped on {(target == "container-remote" ? "far" : "this PC")}. Start it first.", e.Message);
+        Assert.Equal(EProblem.Container, e.Problem);
     }
 
     /// <summary>"docker" answers like the MySQL tools in a container; "ssh" runs its last argument on this PC.</summary>

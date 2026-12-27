@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
+using Main.Features.Ssh;
 using Main.Features.Ssh.Contracts;
 using MySqlConnector;
 
@@ -21,7 +22,7 @@ public sealed partial class MysqlSessions(IConfigStore configStore, ISshCommandB
 {
     private const int MaxPerServer = 4;
     private static readonly TimeSpan IdleTime = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(10);
 
     /// <summary>The server stops a SELECT itself when its time is up; this is for everything else.</summary>
     private static readonly TimeSpan GraceTime = TimeSpan.FromSeconds(3);
@@ -219,7 +220,12 @@ public sealed partial class MysqlSessions(IConfigStore configStore, ISshCommandB
             throw ApiException.BadRequest($"{target.Name}: {problem}");
         }
 
-        MysqlBridge? bridge = BridgeSpec(target) is { } spec ? MysqlBridge.Open(runner, spec) : null;
+        if (TargetFailure.FindMissing(target, configStore.Config) is { } missing)
+        {
+            throw missing.ToException(target);
+        }
+
+        MysqlBridge? bridge = BridgeSpec(target) is { } spec ? MysqlBridge.Open(runner, SshFailure.Quick(spec)) : null;
         var settings = new MySqlConnectionStringBuilder
         {
             Server = bridge == null ? target.Address : "127.0.0.1",
@@ -259,10 +265,10 @@ public sealed partial class MysqlSessions(IConfigStore configStore, ISshCommandB
                 throw;
             }
 
-            throw reason.Length > 0
-                ? new ApiException(StatusCodes.Status502BadGateway, $"{target.Name}: {MysqlInspector.ExplainOutput(target, reason)}")
-                : e is MySqlException failure ? Explain(target, failure, null)
-                : new ApiException(StatusCodes.Status502BadGateway, $"{target.Name}: {(e is TimeoutException ? $"no answer within {ConnectTime.TotalSeconds:0} seconds" : e.Message)}");
+            throw reason.Length > 0 ? TargetFailure.Explain(target, configStore.Config, reason).ToException(target)
+                : e is MySqlException { Number: 1045 } refused ? TargetFailure.RefusedBy(target, $"ERROR 1045 ({refused.SqlState}): {refused.Message}").ToException(target)
+                : e is MySqlException failure && IsAnswer(e) ? Explain(target, failure, null)
+                : TargetFailure.NoServer(target, configStore.Config, e is TimeoutException ? $"nothing within {ConnectTime.TotalSeconds:0} seconds" : (e.InnerException ?? e).Message).ToException(target);
         }
     }
 

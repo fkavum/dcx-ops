@@ -1,6 +1,7 @@
 using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
+using Main.Features.Ssh;
 using Main.Features.Ssh.Contracts;
 
 namespace Main.Features.Mysql;
@@ -80,7 +81,7 @@ public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands comma
     {
         if (FindProblem(target) is { } problem)
         {
-            throw new ApiException(StatusCodes.Status424FailedDependency, problem);
+            throw new ApiException(StatusCodes.Status424FailedDependency, problem) { Problem = EProblem.Program };
         }
     }
 
@@ -106,21 +107,22 @@ public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands comma
     private async Task<List<string[]>> QueryAsync(MysqlTargetConfig target, string sql, CancellationToken cancellationToken)
     {
         RequireTools(target);
-        CapturedResult result = await runner.CaptureAsync(commands.Query(target, sql), TimeSpan.FromSeconds(30), cancellationToken);
+        CapturedResult result = await runner.CaptureAsync(SshFailure.Quick(commands.Query(target, sql)), TimeSpan.FromSeconds(30), cancellationToken);
         if (!result.Succeeded)
         {
-            string reason = result.TimedOut ? "no answer within 30 seconds" : result.StdErr.Trim() is { Length: > 0 } text ? text : $"exit code {result.ExitCode}";
-            throw new ApiException(StatusCodes.Status502BadGateway, $"{target.Name}: {ExplainOutput(target, reason)}");
+            throw Explain(target, result).ToException(target);
         }
 
         return result.StdOut.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).Select(line => line.Split('\t')).ToList();
     }
 
-    /// <summary>An error of docker, ssh or the mysql tools, for people.</summary>
-    public static string ExplainOutput(MysqlTargetConfig target, string error) =>
-        target.Mode == EMysqlMode.Container && error.EndsWith("is not running")
-            ? $"container {target.Container} is not running. Start it first." // docker names it by its long id
-            : error;
+    /// <summary>A question that failed.</summary>
+    public TargetFailure Explain(MysqlTargetConfig target, CapturedResult result) => result.TimedOut
+        ? TargetFailure.NoServer(target, configStore.Config, "no answer in time")
+        : TargetFailure.Explain(target, configStore.Config, result.StdErr.Trim() is { Length: > 0 } text ? text : $"Exit code {result.ExitCode}.");
+
+    /// <summary>The programs for dumps are missing here, but the viewer needs none.</summary>
+    public bool CanOnlyBrowse(MysqlTargetConfig target) => FindProblem(target) != null && FindProblem(target, forDumps: false) == null;
 
     public string DescribePlace(MysqlTargetConfig target)
     {

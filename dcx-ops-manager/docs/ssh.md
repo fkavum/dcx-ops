@@ -52,11 +52,29 @@ ProcessSpec list = ssh.BuildCommand("build-box", "screen -ls");
 1. **Add key…**, with a name of your choice: create a pair, or use one you have, as pasted text, a chosen file or a path. The public
    key may be left out; given, it must belong to the private one. The first key becomes the default.
 2. **Add host…** / Edit…: address, port, user and which key it uses. The ssh config is written again after every change.
-3. Per host, **Trust host key**: shows the fingerprints, and whether this PC's own known_hosts has the same key. Only what you
+3. Per host, **Set up…** does steps 4 to 6 in order and stops where it needs you. Done steps are recognized, so it can be repeated. Other pages link
+   to it with `/general/hosts?setup=<host>` (and `?edit=<host>` to its form).
+4. **Trust host key** asks whether this is the right server, and says first what the app can tell itself, see [below](#is-this-the-right-server). Only what you
    confirm is trusted; there is no automatic trust.
-4. **Install key**: logs in once with this PC's own ssh and adds the public key to `authorized_keys`. If that is not possible,
+5. **Install key**: logs in once with this PC's own ssh and adds the public key to `authorized_keys`. If that is not possible,
    the dialog has a command for a password login and one to run on the server. For GitHub it shows the key and where it goes.
-5. **Test**: logs in with the host's key.
+6. **Test**: logs in with the host's key.
+
+When something fails, the message says what it means and names the next step (`SshFailure`, see [status.md](status.md#why-it-does-not-work)). The most common one, "does not have the
+app's public key yet": the server is fine, **Install key** is missing; on GitHub the key is pasted on the website.
+
+### Is this the right server?
+
+A server's key proves which machine it is. The app compares what the server shows with this PC's own `~/.ssh/known_hosts` (`PcKnownHosts`; only read): by address, by
+`[address]:port`, by the IP addresses of the name, hashed or not, and then whether the same key is there under any other name. The first of these places that has a key decides.
+
+| The dialog says | When | |
+|---|---|---|
+| Yes: this PC already knows this server | the same key | Trust is the default. Only the keys that this PC confirms are stored: a scan does not prove the others |
+| Careful: this does not match the server this PC knows | another key | Cancel is the default |
+| This PC has not seen this server before | nothing known | normal for a first connection; shows the command that prints the fingerprint on the server |
+| Careful: this server used to show another key | the app trusted another one | Cancel is the default |
+| Nothing has changed | the app trusts it already | |
 
 Per key: copy the public key, **Export…** (copies the files, unchanged, to a folder; the private one readable only by you), and under More
 make default, rename, delete. Hosts follow a rename. A key that a host uses cannot be deleted. A host that is used in the config

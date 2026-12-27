@@ -1,6 +1,7 @@
 import { Anchor, Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
 import { ErrorNote } from '../../components/ErrorNote'
+import { useCheckHost } from '../status/api'
 import { CommandLine } from './CommandLine'
 import { ResultNote } from './ResultNote'
 import { installKey, type SshHostStatus } from './api'
@@ -29,7 +30,7 @@ export function InstallDialog({ host, publicKey, onClose }: InstallDialogProps) 
   )
 }
 
-function GitSteps({ host, publicKey }: { host: SshHostStatus; publicKey: string }) {
+export function GitSteps({ host, publicKey }: { host: SshHostStatus; publicKey: string }) {
   const github = host.target?.endsWith('@github.com')
   return (
     <>
@@ -41,17 +42,18 @@ function GitSteps({ host, publicKey }: { host: SshHostStatus; publicKey: string 
       ) : (
         <Text fz="sm">It belongs in the ssh key settings of your account on the git server.</Text>
       )}
-      <Text fz="sm">Then close this and press Test. Repositories use the alias as their server: git@{host.alias}:owner/repo.git</Text>
+      <Text fz="sm">Repositories use the alias as their server: git@{host.alias}:owner/repo.git</Text>
     </>
   )
 }
 
 function ServerSteps({ host }: { host: SshHostStatus }) {
-  const install = useMutation({ mutationFn: () => installKey(host.name) })
+  const checkHost = useCheckHost()
+  const install = useMutation({ mutationFn: () => installKey(host.name), onSuccess: ({ ok }) => ok && checkHost(host.name) })
   return (
     <>
       <Text fz="sm">
-        If this PC can already log in to {host.target} without a password, the app uses that login once to add the key to
+        The server lets the app in when it has the app's public key. Nothing secret is sent. If this PC can already log in to {host.target} without a password, the app uses that login once to add the key to
         ~/.ssh/authorized_keys there.
       </Text>
       <Group>
@@ -61,10 +63,19 @@ function ServerSteps({ host }: { host: SshHostStatus }) {
       </Group>
       <ErrorNote error={install.error} />
       {install.data && <ResultNote result={install.data} />}
+      <ManualSteps host={host} />
+    </>
+  )
+}
+
+/** For a server that this PC cannot log in to without a password. */
+export function ManualSteps({ host }: { host: SshHostStatus }) {
+  return (
+    <>
       {host.installFromThisPc && (
-        <CommandLine label="Or in a terminal on this PC, with the server's password (trust the host key first):" value={host.installFromThisPc} />
+        <CommandLine label="In a terminal on this PC; it asks for the server's password:" value={host.installFromThisPc} />
       )}
-      {host.installOnServer && <CommandLine label={`Or in a terminal on the server, as the user of ${host.target}:`} value={host.installOnServer} />}
+      {host.installOnServer && <CommandLine label={`Or on the server itself, logged in as the user of ${host.target}:`} value={host.installOnServer} />}
     </>
   )
 }

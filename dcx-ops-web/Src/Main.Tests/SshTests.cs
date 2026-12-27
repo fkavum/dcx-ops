@@ -442,6 +442,83 @@ public sealed class SshTests : IDisposable
         Assert.Empty(HostKeys.Find(text, "a.example.com"));
     }
 
+    /// <summary>What the PC's known_hosts says of a server at box.example.com:2222 or 127.0.0.1 that shows an ed25519 and an rsa key.</summary>
+    [Theory]
+    [InlineData("box.example.com", 2222, "[box.example.com]:2222 {ed}", EKnownByPc.Same, "[box.example.com]:2222")]
+    [InlineData("Box.Example.com", 22, "other,box.example.com {ed}", EKnownByPc.Same, "box.example.com")]
+    [InlineData("box.example.com", 22, "*.example.com {ed}", EKnownByPc.Same, "box.example.com")]
+    [InlineData("box.example.com", 22, "box.example.com {other}", EKnownByPc.Different, "box.example.com")]
+    [InlineData("box.example.com", 22, "box.example.com {other}\nbox.example.com {rsa}", EKnownByPc.Different, "box.example.com")]
+    [InlineData("box.example.com", 22, "[box.example.com]:2222 {other}", EKnownByPc.Unknown, null)]
+    [InlineData("box.example.com", 22, "# box.example.com {ed}\nelsewhere.example.com {other}", EKnownByPc.Unknown, null)]
+    [InlineData("box.example.com", 22, "elsewhere.example.com {ed}", EKnownByPc.Same, "elsewhere.example.com")]
+    [InlineData("localhost", 2222, "[127.0.0.1]:2222 {ed}", EKnownByPc.Same, "[127.0.0.1]:2222")]
+    [InlineData("localhost", 22, "127.0.0.1 {other}", EKnownByPc.Different, "127.0.0.1")]
+    [InlineData("localhost", 22, "localhost {ed}\n127.0.0.1 {other}", EKnownByPc.Same, "localhost")]
+    [InlineData("127.0.0.1", 22, "127.0.0.1 {ed}", EKnownByPc.Same, "127.0.0.1")]
+    public async Task PcKnownHosts_AreCompared_PlainAndHashed(string address, int port, string text, EKnownByPc verdict, string? knownAs)
+    {
+        (PublicKey ed, PublicKey rsa, PublicKey other) = (await NewKeyAsync("ed25519"), await NewKeyAsync("rsa"), await NewKeyAsync("ed25519"));
+        string file = _app.PathOf("pc_known_hosts");
+        File.WriteAllText(file, text.Replace("{ed}", $"{ed.Type} {ed.Data}").Replace("{rsa}", $"{rsa.Type} {rsa.Data}").Replace("{other}", $"{other.Type} {other.Data}") + "\n");
+        var host = new HostConfig { Name = "x", Address = address, Port = port, User = "me" };
+
+        PcKnownHosts plain = await PcKnownHosts.CompareAsync(_app.Runner, file, host, [ed, rsa]);
+        Assert.Equal((verdict, knownAs), (plain.Verdict, plain.KnownAs));
+
+        if (!text.Contains('*')) // a pattern cannot be hashed
+        {
+            await RunKeygenAsync("-H", "-f", file);
+            Assert.DoesNotContain(File.ReadAllLines(file), line => line.Contains("example.com ssh") && line[0] != '#');
+            PcKnownHosts hashed = await PcKnownHosts.CompareAsync(_app.Runner, file, host, [ed, rsa]);
+            // The name of another place cannot be read back.
+            Assert.Equal((verdict, knownAs == "elsewhere.example.com" ? null : knownAs), (hashed.Verdict, hashed.KnownAs));
+        }
+    }
+
+    [Fact]
+    public async Task PcKnownHosts_WithoutAFile_KnowNothing() =>
+        Assert.Equal(EKnownByPc.Unknown, (await PcKnownHosts.CompareAsync(_app.Runner, _app.PathOf("nope"), new HostConfig { Name = "x", Address = "127.0.0.1" }, [await NewKeyAsync("ed25519")])).Verdict);
+
+    /// <summary>A scan proves nothing: whoever answers can show the known key next to one of his own.</summary>
+    [Fact]
+    public async Task Trust_TakesOnlyWhatThePcConfirms_WhenItKnowsTheServer()
+    {
+        (PublicKey ed, PublicKey rsa) = (await NewKeyAsync("ed25519"), await NewKeyAsync("rsa"));
+        string scanner = _app.PathOf("keyscan"), pcFile = _app.PathOf("pc_known_hosts");
+        File.WriteAllText(scanner, $"#!/usr/bin/env bash\necho 'x {ed.Type} {ed.Data}'\necho 'x {rsa.Type} {rsa.Data}'\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(scanner, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        _app.WriteConfig($$"""{ "ssh": { "dir": "{{Dir}}" }, "tools": { "ssh-keyscan": "{{scanner}}" }, "hosts": [ { "name": "box", "address": "127.0.0.1", "port": 2222, "user": "me" } ] }""");
+        var setup = new SshSetupService(_app.Config, _folder, _app.Runner, _app.Tools, _commands, _app.Paths, pcFile);
+
+        HostScan unknown = await setup.ScanAsync("box");
+        Assert.Equal((EKnownByPc.Unknown, false, false), (unknown.Verdict, unknown.Changed, unknown.Trusted));
+
+        File.WriteAllText(pcFile, $"[127.0.0.1]:2222 {ed.Type} {ed.Data}\n");
+        HostScan known = await setup.ScanAsync("box");
+        Assert.Equal((EKnownByPc.Same, "[127.0.0.1]:2222"), (known.Verdict, known.KnownAs));
+        Assert.Equal([EKnownByPc.Same, EKnownByPc.Unknown], known.Keys.Select(key => key.KnownByPc));
+
+        await setup.TrustAsync("box", known.Keys.Select(key => key.Fingerprint).ToList());
+        Assert.Equal([ed], HostKeys.Find(File.ReadAllText(Home.KnownHostsFile), "[127.0.0.1]:2222"));
+        Assert.True((await setup.ScanAsync("box")).Trusted);
+
+        File.WriteAllText(scanner, $"#!/usr/bin/env bash\necho 'x {rsa.Type} {rsa.Data}'\n");
+        HostScan changed = await setup.ScanAsync("box");
+        Assert.Equal((true, false, EKnownByPc.Different), (changed.Changed, changed.Trusted, changed.Verdict));
+    }
+
+    private async Task<PublicKey> NewKeyAsync(string type)
+    {
+        string path = _app.PathOf($"key-{Guid.NewGuid():N}");
+        await RunKeygenAsync("-t", type, "-N", "", "-f", path);
+        return PublicKey.Parse(File.ReadAllText(path + ".pub"))!;
+    }
+
     [Theory]
     [InlineData(null, "")]
     [InlineData("ssh-rsa OTHER x\n", "ssh-rsa OTHER x\n")]

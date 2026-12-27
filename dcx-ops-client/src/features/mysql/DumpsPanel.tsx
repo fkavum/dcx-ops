@@ -8,7 +8,10 @@ import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { ErrorNote } from '../../components/ErrorNote'
 import { formatBytes, formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
+import { stateOf } from '../status/api'
+import { stateLabels } from '../status/states'
 import { canUpload, deleteDump, useStartJob, type Dump, type TargetInfo, type useDumps } from './api'
+import { isBlocked, useTargetStates } from './state'
 import { browseUrl } from './viewer/links'
 
 interface DumpsPanelProps {
@@ -30,6 +33,7 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
   const [deleting, setDeleting] = useState<{ dump: Dump; where: 'local' | 'bucket' }>()
   const [filter, setFilter] = useState<string | null>(null)
 
+  const stateOfTarget = useTargetStates()
   const nameOf = ({ origin, details }: Dump) => origin.target ?? details?.target ?? origin.server ?? 'dumps folder'
   const groupOf = (dump: Dump) => `${nameOf(dump)} / ${dump.database}`
   const mine = all.dumps.filter((dump) => !shown || shown.some(({ name, server, environment, database }) => name === dump.origin.target || (server === dump.origin.server && environment === dump.origin.environment && database === dump.database)))
@@ -52,11 +56,15 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
               {nameOf(dump)}
             </Text>
             {dump.origin.environment && <EnvironmentTag name={dump.origin.environment} />}
-            {targets.some(({ name, browseProblem }) => name === dump.origin.target && !browseProblem) && (
+            {targets.some(({ name, browseProblem }) => name === dump.origin.target && !browseProblem) && (isBlocked(stateOfTarget(dump.origin.target), 'browse') ? (
+              <Text c="dimmed" fz="xs" title={stateOfTarget(dump.origin.target)?.result?.message}>
+                {dump.origin.target} {stateLabels[stateOf(stateOfTarget(dump.origin.target)!)]}
+              </Text>
+            ) : (
               <Anchor component={Link} to={browseUrl(base, dump.origin.target!, dump.database)} fz="xs" title="The database it was taken from, as it is now">
                 Browse this database
               </Anchor>
-            )}
+            ))}
             {dump.details?.schemaOnly && <Badge color="gray" tt="none">structure only</Badge>}
             {dump.details?.partial && <Badge color="gray" tt="none">{dump.details.tables.length + dump.details.views.length} tables</Badge>}
             {dump.details?.beforeRestore && <Badge color="gray" tt="none">before a restore</Badge>}

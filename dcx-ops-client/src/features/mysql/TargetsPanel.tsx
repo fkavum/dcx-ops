@@ -1,16 +1,24 @@
-import { Badge, Button, Group, Menu, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Button, Group, Menu, Text, Tooltip } from '@mantine/core'
 import { useLocalStorage } from '@mantine/hooks'
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { AppConfig, ProjectConfig } from '../../api/types'
 import { CollapsibleGroup } from '../../components/CollapsibleGroup'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DataTable, type Column } from '../../components/DataTable'
 import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { sortEnvironments } from '../../components/environments'
+import { formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
+import { stateOf, useCheck, type StatusEntry } from '../status/api'
+import { formatAge, worstState } from '../status/states'
+import { StatusDot } from '../status/StatusDot'
+import { StatusReason } from '../status/StatusReason'
+import { useNow } from '../status/useNow'
 import { useTargetChanges, type TargetInfo } from './api'
+import { isBlocked, statusIdOf, useTargetChecks, useTargetStates } from './state'
 import { TargetDialog, type TargetStart } from './TargetDialog'
+import { TargetState } from './TargetState'
 import { browseUrl } from './viewer/links'
 
 interface TargetsPanelProps {
@@ -21,7 +29,8 @@ interface TargetsPanelProps {
   base: string
   targets: TargetInfo[]
   onDump: (target: TargetInfo) => void
-  onRestore: (target: TargetInfo) => void
+  /** tryAnyway: although the last check says that it does not work. */
+  onRestore: (target: TargetInfo, tryAnyway: boolean) => void
 }
 
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -29,7 +38,21 @@ const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 /** The targets by environment, like the logs. */
 export function TargetsPanel({ config, project, base, targets, onDump, onRestore }: TargetsPanelProps) {
   const { remove } = useTargetChanges()
-  const [editing, setEditing] = useState<{ name?: string; start?: TargetStart }>()
+  const [params, setParams] = useSearchParams()
+  // Other pages link to the form of a target with ?edit=.
+  const [editing, setEditing] = useState<{ name?: string; start?: TargetStart } | undefined>()
+  const linked = targets.find(({ name }) => name === params.get('edit'))?.name
+  const form = linked ? { name: linked, start: undefined } : editing
+  const closeForm = () => {
+    setEditing(undefined)
+    if (linked) setParams({}, { replace: true })
+  }
+  const stateOfTarget = useTargetStates()
+  const check = useCheck()
+  const now = useNow()
+  const [tried, setTried] = useState<string[]>([])
+  useTargetChecks(targets.map(({ name }) => name))
+  const entriesOf = (items: TargetInfo[]) => items.flatMap(({ name }) => stateOfTarget(name) ?? [])
   const [removing, setRemoving] = useState<TargetInfo>()
   const [closed, setClosed] = useLocalStorage<string[]>({
     key: `dcx-ops.databases.closed-groups.${project?.id ?? 'general'}`,
@@ -48,10 +71,16 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
   const groups = sortEnvironments([...targets.map(({ environment }) => environment), ...missing.map(({ environment }) => environment)])
   const hostOf = (environment: string) => config.hosts.find(({ name, kind }) => kind === 'remote' && isSame(name, environment))?.name
 
+  const reasonOf = (target: TargetInfo, use: 'browse' | 'dump') => {
+    const entry = stateOfTarget(target.name)
+    return isBlocked(entry, use) && !tried.includes(target.name) ? entry!.result!.message : null
+  }
+
   const columns: (Column<TargetInfo> | false)[] = [
     {
       key: 'name',
       title: 'Target',
+      width: 170,
       render: (target) => (
         <>
           <Group gap={6}>
@@ -60,20 +89,59 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
             </Text>
             {target.protected && <Badge color="orange" tt="none">restore locked</Badge>}
           </Group>
-          {(target.browseProblem ?? target.problem) && (
-            <Text c="orange" fz="xs">
-              {target.browseProblem ?? `Dump and restore: ${target.problem}`}
-            </Text>
-          )}
         </>
       ),
     },
-    { key: 'database', title: 'Database', width: 130, render: (target) => target.database },
-    { key: 'where', title: 'Where', width: 330, render: (target) => target.where },
+    {
+      key: 'state',
+      title: 'State',
+      render: (target) => {
+        const entry = stateOfTarget(target.name)
+        const result = entry?.result
+        const isTried = tried.includes(target.name)
+        return (
+          <>
+            <Group gap={8} wrap="nowrap">
+              <TargetState entry={entry} />
+              {result && (
+                <Text c="dimmed" fz="xs" truncate title={`${result.message}\nChecked ${formatTime(result.checkedAt)}`}>
+                  {[result.latencyMs !== null && `${result.latencyMs} ms`, formatAge(result.checkedAt, now)].filter(Boolean).join(' · ')}
+                </Text>
+              )}
+              <ActionIcon
+                size="xs"
+                aria-label={`Check ${target.name} again`}
+                title="Check again"
+                loading={entry?.checking}
+                onClick={() => check.mutate({ ids: [statusIdOf(target.name)] })}
+              >
+                ↻
+              </ActionIcon>
+            </Group>
+            {result && result.state !== 'online' && (
+              <StatusReason message={result.message} problem={result.problem} item={entry.item} databases={base} size="xs">
+                {isBlocked(entry, 'dump') && !isTried && (
+                  <Button size="compact-xs" variant="subtle" color="gray" title="Enables the buttons although the last check failed" onClick={() => setTried([...tried, target.name])}>
+                    Try anyway
+                  </Button>
+                )}
+              </StatusReason>
+            )}
+            {(target.browseProblem ?? target.problem) && (
+              <Text c="orange" fz="xs">
+                {target.browseProblem ?? `Dump and restore: ${target.problem}`}
+              </Text>
+            )}
+          </>
+        )
+      },
+    },
+    { key: 'database', title: 'Database', width: 110, render: (target) => target.database },
+    { key: 'where', title: 'Where', width: 180, render: (target) => target.where },
     !project && {
       key: 'project',
       title: 'Project',
-      width: 110,
+      width: 90,
       render: (target) => target.projects.map((id) => config.projects.find((item) => item.id === id)?.name ?? id).join(', '),
     },
     {
@@ -82,26 +150,33 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
       align: 'right',
       render: (target) => (
         <Group gap={6} justify="flex-end" wrap="nowrap">
-          {target.browseProblem ? (
-            <Button size="compact-xs" disabled>
-              Browse
-            </Button>
-          ) : (
-            <Button size="compact-xs" component={Link} to={browseUrl(base, target.name)} aria-label={`Browse ${target.name}`}>
-              Browse
-            </Button>
-          )}
-          <Button size="compact-xs" variant="light" disabled={!!target.problem} onClick={() => onDump(target)}>
-            Dump…
-          </Button>
-          <Tooltip label="Locked: “Protected” is set for this target" disabled={!target.protected}>
-            {/* The wrapper gets the mouse events that a disabled button does not send. */}
-            <span>
-              <Button size="compact-xs" variant="light" color="red" disabled={target.protected || !!target.problem} onClick={() => onRestore(target)}>
+          <Blocked reason={target.browseProblem ?? reasonOf(target, 'browse')}>
+            {(blocked) =>
+              blocked ? (
+                <Button size="compact-xs" disabled aria-label={`Browse ${target.name}`}>
+                  Browse
+                </Button>
+              ) : (
+                <Button size="compact-xs" component={Link} to={browseUrl(base, target.name)} state={{ tryAnyway: tried.includes(target.name) }} aria-label={`Browse ${target.name}`}>
+                  Browse
+                </Button>
+              )
+            }
+          </Blocked>
+          <Blocked reason={target.problem ?? reasonOf(target, 'dump')}>
+            {(blocked) => (
+              <Button size="compact-xs" variant="light" disabled={blocked} aria-label={`Dump ${target.name}`} onClick={() => onDump(target)}>
+                Dump…
+              </Button>
+            )}
+          </Blocked>
+          <Blocked reason={target.protected ? 'Locked: “Protected” is set for this target' : (target.problem ?? reasonOf(target, 'dump'))}>
+            {(blocked) => (
+              <Button size="compact-xs" variant="light" color="red" disabled={blocked} aria-label={`Restore ${target.name}`} onClick={() => onRestore(target, tried.includes(target.name))}>
                 Restore…
               </Button>
-            </span>
-          </Tooltip>
+            )}
+          </Blocked>
           <Menu position="bottom-end">
             <Menu.Target>
               <Button size="compact-xs" variant="default" aria-label={`More for ${target.name}`}>
@@ -127,6 +202,15 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
       hint="By environment"
       actions={
         <>
+          <Button
+            size="compact-xs"
+            variant="default"
+            disabled={targets.length === 0}
+            loading={entriesOf(targets).some(({ checking }) => checking)}
+            onClick={() => check.mutate({ ids: targets.map(({ name }) => statusIdOf(name)) })}
+          >
+            Check all
+          </Button>
           <Button size="compact-xs" variant="default" component={Link} to={`${base}/compare`}>
             Compare…
           </Button>
@@ -148,6 +232,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
             key={group}
             title={<EnvironmentTag name={group} />}
             count={own.length}
+            state={own.length > 0 && <RollUp count={own.length} entries={entriesOf(own)} />}
             opened={!closed.includes(group)}
             onToggle={() => setClosed(closed.includes(group) ? closed.filter((name) => name !== group) : [...closed, group])}
           >
@@ -168,12 +253,13 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
         )
       })}
 
-      {editing && (
+      {form && (
         <TargetDialog
+          key={form.name}
           config={config}
-          target={config.mysqlTargets.find(({ name }) => name === editing.name)}
-          start={editing.start}
-          onClose={() => setEditing(undefined)}
+          target={config.mysqlTargets.find(({ name }) => name === form.name)}
+          start={form.start}
+          onClose={closeForm}
         />
       )}
       <ConfirmDialog
@@ -187,5 +273,25 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
         The target is taken out of the config, also from its projects. The database itself and its dumps stay as they are.
       </ConfirmDialog>
     </Panel>
+  )
+}
+
+/** A disabled button does not say why; its wrapper does. */
+function Blocked({ reason, children }: { reason: string | null; children: (blocked: boolean) => ReactNode }) {
+  return (
+    <Tooltip label={reason} disabled={!reason} multiline maw={420}>
+      <span>{children(!!reason)}</span>
+    </Tooltip>
+  )
+}
+
+function RollUp({ count, entries }: { count: number; entries: StatusEntry[] }) {
+  const online = entries.filter((entry) => stateOf(entry) === 'online').length
+  const isKnown = entries.some(({ result }) => result)
+  return (
+    <Text span c="dimmed" fz="xs" truncate>
+      <StatusDot state={online === count ? 'online' : worstState(entries.filter((entry) => stateOf(entry) !== 'online'))} checking={entries.some(({ checking }) => checking)} />{' '}
+      {isKnown ? `${online} of ${count} online` : 'not checked yet'}
+    </Text>
   )
 }

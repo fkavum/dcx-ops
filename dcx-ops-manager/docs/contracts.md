@@ -38,7 +38,7 @@ public sealed class ScriptsController(ScriptService scripts) : ControllerBase
 - Services are singletons: core services are too, and there is no per-request state.
 - Do not name a namespace `Main.Features.System`: it hides `System`.
 - Errors: `throw ApiException.BadRequest("…")`, `.NotFound`, `.Conflict`, or `new ApiException(status, "…")`
-  (`Main.Core.Common`). The client gets that status and `{"error": "…"}`. Any other exception is a 500 with its message.
+  (`Main.Core.Common`). The client gets that status and `{"error": "…"}`, plus `problem` when `ApiException.Problem` is set (see [status.md](status.md)). Any other exception is a 500 with its message.
 - JSON is camelCase, enums are camelCase strings. To write files in the same format use `AppJson.Options` / `.Indented`.
 - Paths: inject `AppPaths`. `DataDir` is `.data` (use a sub folder of your own); `AppPaths.Expand(path, basePath)`
   resolves `~` and relative paths. For a path **from the config** use `ConfigPaths`, see section 2.
@@ -321,6 +321,7 @@ On top of that:
 | `components/PaneGrid` | `children` | Terminal panes side by side, inside `<Page fill>` |
 | `components/StateBadge` | `state, exitCode` | State of a job or tail |
 | `components/ErrorNote` | `error` | A failed query or mutation; nothing when there is none |
+| `features/status/StatusReason` | `message, problem, item, databases, color, size, children` | Why something does not work: message, link to the next step, explanation behind a click |
 | `components/EmptyState` | `title, children` | Nothing to show yet |
 | `components/format` | `formatTime, formatDuration, formatBytes` | |
 | `features/jobs/JobView` | `jobId` | One job with command, cancel and terminal, to embed after a start. Put it in `<Page fill>` |
