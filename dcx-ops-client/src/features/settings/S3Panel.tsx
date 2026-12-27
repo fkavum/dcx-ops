@@ -64,7 +64,7 @@ function Form({ stored, isSaving, isTesting, onChange, onSave, onTest }: FormPro
     bucket: stored?.bucket ?? '',
     accessKey: '',
     secretKey: '',
-    prefix: stored?.prefix ?? 'mysql-dumps/',
+    prefix: stored?.prefix ?? '',
     forcePathStyle: stored?.forcePathStyle ?? true,
   })
   const change = (part: Partial<typeof form>) => {
@@ -98,7 +98,7 @@ function Form({ stored, isSaving, isTesting, onChange, onSave, onTest }: FormPro
           <TextInput label="Endpoint" description="Empty for Amazon itself" placeholder="https://s3.example.com" {...text('endpoint')} />
           <TextInput label="Region" description="Most other servers take us-east-1" {...text('region')} />
           <TextInput label="Bucket" description="Must exist already" {...text('bucket')} />
-          <TextInput label="Prefix" description="Folder in the bucket; the app touches nothing outside it" {...text('prefix')} />
+          <TextInput label="Prefix" description="Usually empty. Dumps go to mysql/ in the bucket, or below this folder" {...text('prefix')} />
           <TextInput label="Access key" {...secret('accessKey')} />
           <TextInput label="Secret key" {...secret('secretKey')} />
         </SimpleGrid>

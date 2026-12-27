@@ -6,15 +6,18 @@ using Main.Features.S3;
 
 namespace Main.Features.Mysql;
 
-/// <summary>Dumps in the S3 bucket. An object has the same name below the prefix as the file below the dumps folder.</summary>
+/// <summary>
+/// Dumps in the S3 bucket. An object has the same name as the file below the dumps folder. The bucket is used for other things too: only
+/// what is in <see cref="MysqlNames.Folder"/> is listed, read, written or deleted here.
+/// </summary>
 public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService jobs, MysqlInspector inspector)
 {
     public S3Status Status => storage.Status;
 
     public async Task<IReadOnlyList<BucketDump>> ListAsync(CancellationToken cancellationToken) =>
-        (await storage.ListAsync(cancellationToken))
-        .Where(item => MysqlNames.IsDump(item.Name))
-        .Select(item => new BucketDump(item.Name, MysqlNames.DatabaseOf(item.Name), item.Size, item.ModifiedAt))
+        (await storage.ListAsync(MysqlNames.Folder, cancellationToken))
+        .Where(item => MysqlNames.IsDump(item.Name) && MysqlNames.OriginOf(item.Name) != null)
+        .Select(item => new BucketDump(item.Name, MysqlNames.DatabaseOf(item.Name), item.Size, item.ModifiedAt) { Origin = inspector.OriginOf(item.Name, null) })
         .OrderByDescending(dump => dump.UploadedAt)
         .ToList();
 
@@ -29,7 +32,7 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
     public JobInfo StartUpload(string file)
     {
         RequireConfigured();
-        store.Get(file);
+        store.Get(MysqlNames.CheckInFolder(file));
         return jobs.Start(NewRequest("s3-upload", $"Upload {file}", file, async (context, cancellationToken) =>
         {
             await UploadAsync(context, file, cancellationToken);
@@ -40,7 +43,7 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
     public JobInfo StartDownload(string file)
     {
         RequireConfigured();
-        store.PathOf(file);
+        store.PathOf(MysqlNames.CheckInFolder(file));
         return jobs.Start(NewRequest("s3-download", $"Download {file}", file, async (context, cancellationToken) =>
         {
             await DownloadAsync(context, file, cancellationToken);
@@ -50,7 +53,7 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
 
     public async Task UploadAsync(IOutputWriter output, string file, CancellationToken cancellationToken)
     {
-        LocalDump dump = store.Get(file);
+        LocalDump dump = store.Get(MysqlNames.CheckInFolder(file));
         string path = store.PathOf(file);
         output.WriteLine($"Uploading to {Status.Bucket}/{Status.Prefix}{file}");
         string sha256 = await HashAsync(path, cancellationToken);
@@ -76,7 +79,7 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
     /// <summary>Puts the dump into the local folder. An identical file that is there already is kept; a different one is an error.</summary>
     public async Task DownloadAsync(IOutputWriter output, string file, CancellationToken cancellationToken)
     {
-        string path = store.PathOf(file);
+        string path = store.PathOf(MysqlNames.CheckInFolder(file));
         (long size, string? sha256) = await storage.DescribeAsync(file, cancellationToken);
         if (File.Exists(path))
         {
@@ -122,7 +125,7 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
 
     public async Task DeleteAsync(string file, CancellationToken cancellationToken)
     {
-        store.PathOf(file); // only dumps can be deleted
+        store.PathOf(MysqlNames.CheckInFolder(file)); // only dumps can be deleted
         await storage.DescribeAsync(file, cancellationToken); // 404 when it is not there
         await storage.DeleteAsync(file, cancellationToken);
         await storage.DeleteAsync(DumpStore.DetailsNameOf(file), cancellationToken);
@@ -148,8 +151,7 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
 
     private JobRequest NewRequest(string kind, string title, string file, Func<IJobContext, CancellationToken, Task<int>> body)
     {
-        string folder = file.Split('/')[0];
-        string? target = inspector.List().FirstOrDefault(item => MysqlNames.FolderOf(item.Name) == folder)?.Name;
+        string? target = inspector.OriginOf(file, store.Find(file)?.Details).Target;
         return new JobRequest(kind, title)
         {
             Project = target == null ? null : inspector.ProjectOf(target),

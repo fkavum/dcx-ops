@@ -15,8 +15,8 @@ public sealed record S3Status(bool Configured, string? Problem, string? Endpoint
 public sealed record S3File(string Name, long Size, DateTime ModifiedAt);
 
 /// <summary>
-/// The configured bucket, seen as files below the configured prefix; nothing outside the prefix can be reached. Knows
-/// nothing about what is stored. The config is read per call, so a changed file needs no restart.
+/// The configured bucket, seen as files below the configured prefix; nothing outside the prefix can be reached. The bucket is shared: a
+/// feature keeps to a folder of its own (dumps: "mysql/"). The config is read per call, so a changed file needs no restart.
 /// </summary>
 public sealed class S3Storage(IConfigStore configStore)
 {
@@ -108,13 +108,14 @@ public sealed class S3Storage(IConfigStore configStore)
             return true;
         });
 
-    public Task<IReadOnlyList<S3File>> ListAsync(CancellationToken cancellationToken) =>
+    /// <param name="folder">With a "/" at the end; nothing else is asked for. The names in the answer begin with it.</param>
+    public Task<IReadOnlyList<S3File>> ListAsync(string folder, CancellationToken cancellationToken) =>
         UseAsync(async (client, s3) =>
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(AnswerTime);
             string prefix = NormalizePrefix(s3.Prefix);
-            var request = new ListObjectsV2Request { BucketName = s3.Bucket, Prefix = prefix };
+            var request = new ListObjectsV2Request { BucketName = s3.Bucket, Prefix = prefix + folder };
             List<S3File> files = [];
             ListObjectsV2Response response;
             do
@@ -128,7 +129,7 @@ public sealed class S3Storage(IConfigStore configStore)
                     throw new ApiException(StatusCodes.Status504GatewayTimeout, $"No answer from {s3.Endpoint} within {AnswerTime.TotalSeconds:0} seconds.");
                 }
 
-                files.AddRange((response.S3Objects ?? []).Where(item => item.Key.Length > prefix.Length)
+                files.AddRange((response.S3Objects ?? []).Where(item => !item.Key.EndsWith('/'))
                     .Select(item => new S3File(item.Key[prefix.Length..], item.Size ?? 0, (item.LastModified ?? default).ToUniversalTime())));
                 request.ContinuationToken = response.NextContinuationToken;
             }

@@ -21,6 +21,7 @@ paths and tools are resolved per system) but **have not been run yet**.
 | **Services** | State, start and stop of a project's services on this PC, in Docker or from source |
 | **Scripts** | Your project scripts with a form for their arguments, on this PC or over ssh |
 | **Remote runs** | Long builds in a `screen` session on another machine: they go on without the app; follow, attach or stop them later |
+| **Database viewer** | Look into every MySQL database, local or over ssh: tables, rows, structure, your own SELECTs, and two databases compared. Read-only, enforced by the server |
 | **Databases** | MySQL dump and restore, in a container or installed, local or over ssh. Checked files, a safety dump before a restore, locked production targets |
 | **S3** | Dumps in any S3-compatible bucket |
 | **Another PC** | Export everything to one file, import it there, and clone all projects with one button |
@@ -36,7 +37,7 @@ A tab per project, and a General tab for what belongs to all of them. Dark mode.
 | `ssh` | built in | OpenSSH client | the optional feature "OpenSSH Client" |
 | `bash` | built in | built in | Git for Windows (Git Bash) |
 | Docker | Docker Desktop, for containers | Docker | Docker Desktop |
-| `mysql`, `mysqldump` | only for databases that are not in a container | the same | the same |
+| `mysql`, `mysqldump` | only to dump or restore databases that are not in a container | the same | the same |
 
 Remote hosts need `bash`, and depending on what you use there `docker`, `gzip` and `screen`. General / Settings shows which
 programs were found.
@@ -45,7 +46,7 @@ programs were found.
 
 1. Copy `config/example.config.json` to `config/local.config.json` and fill in your hosts, projects and databases. Every field is
    explained in the file. The local file is git-ignored. The app also starts without it. Paths are relative to one `projectsRoot`;
-   that root, the hosts, the ssh keys and the S3 storage can also be set on the page.
+   that root, the hosts, the ssh keys, the databases and the S3 storage can also be set on the page.
 2. Start it. The first start builds the app and downloads its packages:
 
 ```sh

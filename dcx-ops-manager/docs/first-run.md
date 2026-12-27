@@ -20,7 +20,9 @@ What the app cannot do for you. Everything is in the browser page unless it says
 7. **GitHub.** Install key shows the public key and the page to add it to. Then Trust host key and Test. Repositories use the alias:
    `git@<sshAlias>:owner/repo.git`.
 8. **`sshf` in the terminal.** Same page, Terminal alias, **Set alias**. Open a new terminal, then `sshf <host>`. For git with the app's keys also `dcx`: run the "Install once" command from the bottom of the same page, then `dcx hosts` and `dcx ssh <host>`.
-9. **Remote builds.** The host needs `screen` and `bash`. Before a real build, prove the way there with something harmless: add this
+9. **Databases.** Databases, a line "is deployed to dev, but its database there is not listed" has **Add it…**. For every remote target: More / Edit…,
+   **Test**. It needs the host to be set up (step 6).
+10. **Remote builds.** The host needs `screen` and `bash`. Before a real build, prove the way there with something harmless: add this
    to a project's `scripts` and run it.
 
    ```json
@@ -29,7 +31,7 @@ What the app cannot do for you. Everything is in the browser page unless it says
 
    with `~/screen-check.sh` on the host: `for i in 1 2 3 4 5; do date; sleep 5; done`. The log must run live, still be there after
    DCX Ops was restarted meanwhile, and end with `[exit code 0]`. Then remove both.
-10. **iOS builds on a Mac.** Over ssh the keychain is locked, so signing asks for its password. The question appears in the
+11. **iOS builds on a Mac.** Over ssh the keychain is locked, so signing asks for its password. The question appears in the
    log, but it can only be answered in the session: "Copy command to attach", paste into a terminal, type the password, leave with
    Ctrl-A D. The build goes on.
-11. **First dump.** Databases, Dump… of a small local database, then restore it under a **new** name. Do this once before you need it.
+12. **First dump.** Databases, Dump… of a small local database, then restore it under a **new** name. The page of the restore has **Compare with…**. Do this once before you need it.

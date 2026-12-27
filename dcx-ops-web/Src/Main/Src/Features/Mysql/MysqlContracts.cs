@@ -11,6 +11,9 @@ public sealed record TargetInfo(
     /// <summary>The group it is shown in: "local", "dev", "prod", …</summary>
     public string Environment { get; init; } = "";
 
+    /// <summary>First folder of its dumps.</summary>
+    public string Server { get; init; } = "";
+
     /// <summary>The same for the viewer, which needs less than a dump does.</summary>
     public string? BrowseProblem { get; init; }
 }
@@ -47,6 +50,11 @@ public sealed record DumpFileRequest(string File);
 /// <summary>Written next to a dump, "&lt;dump&gt;.json". A dump without one can still be restored.</summary>
 public sealed record DumpDetails(string Target, string Database, string ServerVersion, DateTime TakenAt, double Seconds)
 {
+    /// <summary>The server as in the file's path, the environment, and where that was, for people.</summary>
+    public string Server { get; init; } = "";
+    public string Environment { get; init; } = "";
+    public string Where { get; init; } = "";
+
     /// <summary>Of the compressed file.</summary>
     public long Size { get; init; }
 
@@ -66,8 +74,18 @@ public sealed record DumpDetails(string Target, string Database, string ServerVe
     public IReadOnlyList<string> Views { get; init; } = [];
 }
 
-/// <param name="File">Path below the dumps folder, with "/": "&lt;target&gt;/&lt;database&gt;_&lt;time&gt;.sql.gz". The same name is used in the bucket.</param>
+/// <param name="File">Path below the dumps folder, with "/", see <see cref="MysqlNames.DumpName"/>. The same name is used in the bucket.</param>
 /// <param name="TakenAt">From the details, else the file's date.</param>
-public sealed record LocalDump(string File, string Database, long Size, DateTime TakenAt, DumpDetails? Details);
+public sealed record LocalDump(string File, string Database, long Size, DateTime TakenAt, DumpDetails? Details)
+{
+    public DumpOrigin? Origin { get; init; }
+}
 
-public sealed record BucketDump(string File, string Database, long Size, DateTime UploadedAt);
+public sealed record BucketDump(string File, string Database, long Size, DateTime UploadedAt)
+{
+    public DumpOrigin? Origin { get; init; }
+}
+
+/// <summary>Where a dump came from, as far as its details and its name tell.</summary>
+/// <param name="Target">The target of the present config that stands for that place; null when there is none.</param>
+public sealed record DumpOrigin(string? Target, string? Server, string? Environment);

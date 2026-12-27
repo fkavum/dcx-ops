@@ -32,6 +32,7 @@ public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands comma
             FindProblem(target))
         {
             Environment = EnvironmentOf(target),
+            Server = ServerNameOf(target),
             BrowseProblem = FindProblem(target, forDumps: false),
         }).ToList();
     }
@@ -39,6 +40,28 @@ public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands comma
     /// <summary>What the target says, else its host stands for the environment of the same name, as in the logs.</summary>
     public string EnvironmentOf(MysqlTargetConfig target) =>
         !string.IsNullOrWhiteSpace(target.Environment) ? target.Environment.Trim() : ssh.IsLocal(target.Host) ? "local" : target.Host!;
+
+    public static string ServerNameOf(MysqlTargetConfig target) => MysqlNames.ServerNameOf(target.Server, target.Mode, target.Container, target.Address, target.Host);
+
+    /// <summary>
+    /// A dump is of a server and an environment, whichever target it was taken through: the one that names the database comes first, then
+    /// the one in the details.
+    /// </summary>
+    public DumpOrigin OriginOf(string file, DumpDetails? details)
+    {
+        List<MysqlTargetConfig> targets = configStore.Config.MysqlTargets;
+        if (MysqlNames.OriginOf(file) is not { } origin)
+        {
+            // An older version named the folder after the target.
+            MysqlTargetConfig? old = targets.FirstOrDefault(target => target.Name == details?.Target) ?? targets.FirstOrDefault(target => MysqlNames.OldFolderOf(target.Name) == file.Split('/')[0]);
+            return new DumpOrigin(old?.Name, old == null ? null : ServerNameOf(old), old == null ? null : EnvironmentOf(old));
+        }
+
+        List<MysqlTargetConfig> same = targets.Where(target => ServerNameOf(target) == origin.Server
+            && string.Equals(EnvironmentOf(target), details?.Environment is { Length: > 0 } known ? known : origin.Environment, StringComparison.OrdinalIgnoreCase)).ToList();
+        MysqlTargetConfig? found = same.FirstOrDefault(target => target.Database == origin.Database) ?? same.FirstOrDefault(target => target.Name == details?.Target) ?? same.FirstOrDefault();
+        return new DumpOrigin(found?.Name, origin.Server, details?.Environment is { Length: > 0 } environment ? environment : origin.Environment is { Length: > 0 } named ? named : null);
+    }
 
     /// <summary>The first project that lists the target; its jobs are shown there.</summary>
     public string? ProjectOf(string target) =>
@@ -99,7 +122,7 @@ public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands comma
             ? $"container {target.Container} is not running. Start it first." // docker names it by its long id
             : error;
 
-    private string DescribePlace(MysqlTargetConfig target)
+    public string DescribePlace(MysqlTargetConfig target)
     {
         string host = ssh.IsLocal(target.Host) ? "this PC" : target.Host!;
         return target.Mode == EMysqlMode.Container ? $"container {target.Container} on {host}" : $"{target.Address}:{target.Port} from {host}";

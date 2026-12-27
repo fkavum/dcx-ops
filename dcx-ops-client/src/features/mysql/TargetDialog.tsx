@@ -4,7 +4,7 @@ import { useState, type ChangeEvent } from 'react'
 import type { AppConfig, MysqlTargetConfig } from '../../api/types'
 import { isProduction } from '../../components/environments'
 import { ErrorNote } from '../../components/ErrorNote'
-import { testTarget, useTargetChanges, type TargetForm } from './api'
+import { serverNameOf, testTarget, useTargetChanges, type TargetForm } from './api'
 
 export type TargetStart = Partial<Pick<TargetForm, 'projects' | 'environment' | 'host'>>
 
@@ -26,6 +26,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
     name: target?.name ?? '',
     projects: target ? config.projects.filter(({ databases }) => databases.includes(target.name)).map(({ id }) => id) : (start?.projects ?? []),
     environment: target?.environment ?? start?.environment ?? '',
+    server: target?.server ?? '',
     mode: target?.mode ?? ('container' as const),
     host: target?.host ?? start?.host ?? '',
     container: target?.container ?? '',
@@ -39,7 +40,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
     setForm((current) => ({ ...current, ...part }))
     test.reset()
   }
-  const text = (field: 'name' | 'container' | 'address' | 'database' | 'user' | 'password') => ({
+  const text = (field: 'name' | 'server' | 'container' | 'address' | 'database' | 'user' | 'password') => ({
     value: form[field],
     onChange: (event: ChangeEvent<HTMLInputElement>) => change({ [field]: event.currentTarget.value }),
     autoComplete: field === 'password' ? 'new-password' : 'off',
@@ -61,7 +62,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
       >
         <Stack gap="sm">
           <SimpleGrid cols={2} spacing="sm">
-            <TextInput data-autofocus label="Name" withAsterisk placeholder="shop-dev" description={target ? 'Its older dumps stay under the old name' : 'Also the folder of its dumps'} {...text('name')} />
+            <TextInput data-autofocus label="Name" withAsterisk placeholder="shop-dev" description={target ? 'Its projects follow a new name' : 'Unique, e.g. app and environment'} {...text('name')} />
             <MultiSelect
               label="Projects"
               description="Whose Databases page shows it"
@@ -106,6 +107,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
             )}
             <TextInput label="Database" withAsterisk description="The default; every dialog offers the others too" {...text('database')} />
             <TextInput label="User" withAsterisk description="Restoring needs one that may do everything" {...text('user')} />
+            <TextInput label="Server name" description="Its dumps go to mysql/<server>/<database>/" placeholder={serverNameOf(form)} {...text('server')} />
             <TextInput label="Password" type="password" placeholder={target?.password ? 'stored; type to replace it' : 'not set'} {...text('password')} />
           </SimpleGrid>
           <Checkbox

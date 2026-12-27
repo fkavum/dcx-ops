@@ -26,13 +26,13 @@ internal sealed class MysqlBridge : IAsyncDisposable
     public int Port { get; }
 
     /// <summary>
-    /// For the program's side: connects its input and output to an address, with nothing but bash and cat. Ends when either side
-    /// does, so that no session stays behind on the server.
+    /// For the program's side: connects its input and output to an address, with nothing but bash and dd (cat would do, but
+    /// busybox's holds small packets back). Ends when either side does, so that no session stays behind on the server.
     /// </summary>
     /// <param name="address">Shell text.</param>
     /// <param name="port">Shell text.</param>
     public static string ScriptFor(string address, string port) =>
-        $$"""exec 3<>"/dev/tcp/{{address}}/{{port}}" || exit 1; exec 4<&0; cat <&3 & down=$!; { cat <&4 >&3; kill $down; } 2>/dev/null & up=$!; wait $down; kill $up 2>/dev/null; exit 0""";
+        $$"""exec 3<>"/dev/tcp/{{address}}/{{port}}" || exit 1; exec 4<&0; dd bs=65536 <&3 2>/dev/null & down=$!; { dd bs=65536 <&4 >&3; kill $down; } 2>/dev/null & up=$!; wait $down; kill $up 2>/dev/null; exit 0""";
 
     public static MysqlBridge Open(IProcessRunner runner, ProcessSpec spec)
     {

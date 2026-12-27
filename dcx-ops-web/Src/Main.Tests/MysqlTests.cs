@@ -134,7 +134,8 @@ public sealed class MysqlTests : IDisposable
 
         Assert.True(job.State == ERunState.Succeeded, _app.OutputOf(job.Id) + job.Error);
         LocalDump dump = Assert.Single(_store.List());
-        Assert.StartsWith($"{target}/shop_", dump.File);
+        Assert.Matches($@"^mysql/db/shop/shop_{(target.EndsWith("local") ? "local" : "far")}_\d{{8}}_\d{{6}}Z\.sql\.gz$", dump.File);
+        Assert.Equal((target, "db", target.EndsWith("local") ? "local" : "far"), (dump.Details!.Target, dump.Details.Server, dump.Details.Environment));
         Assert.Equal(["player"], dump.Details!.Tables);
         Assert.Equal(["v_player"], dump.Details.Views);
         Assert.Equal("8.0.46", dump.Details.ServerVersion);
@@ -214,7 +215,7 @@ public sealed class MysqlTests : IDisposable
 
         Assert.Equal(ERunState.Failed, job.State);
         Assert.Contains("only partly restored", job.Error);
-        Assert.Contains("container-local/shop_", job.Error);
+        Assert.Contains("mysql/db/shop/shop_local_", job.Error);
     }
 
     [Fact]
@@ -314,17 +315,67 @@ public sealed class MysqlTests : IDisposable
     [Fact]
     public void Names()
     {
-        var time = new DateTime(2026, 12, 31, 23, 59, 1);
-        Assert.Equal("shop-local/shop_20261231_235901.sql.gz", MysqlNames.DumpName("shop-local", "shop", time));
-        Assert.Equal("a_b_c/shop_20261231_235901.sql.gz", MysqlNames.DumpName("a/b c", "shop", time));
-        Assert.Equal("_/shop_20261231_235901.sql.gz", MysqlNames.DumpName("..", "shop", time));
+        var time = new DateTime(2026, 12, 31, 23, 59, 1, DateTimeKind.Utc);
+        Assert.Equal("mysql/shop/orders_archive/orders_archive_prod_20261231_235901Z.sql.gz", MysqlNames.DumpName("shop", "orders_archive", "prod", time));
+        Assert.Equal("mysql/shop/orders/orders_build_box_1_20261231_235901Z.sql.gz", MysqlNames.DumpName("shop", "orders", "build/box 1", time));
+        Assert.Equal(MysqlNames.DumpName("shop", "orders", "dev", time), MysqlNames.DumpName("shop", "orders", "dev", time.ToLocalTime()));
+        foreach (string server in new[] { "", "..", "a/b", ".x", "a b" })
+        {
+            Assert.Throws<ApiException>(() => MysqlNames.DumpName(server, "orders", "dev", time));
+        }
+
+        Assert.Equal(("shop", "my_db", "prod"), MysqlNames.OriginOf("mysql/shop/my_db/my_db_prod_20261231_235901Z_2.sql.gz"));
+        Assert.Equal(("shop", "my_db", ""), MysqlNames.OriginOf("mysql/shop/my_db/by-hand.sql"));
+        Assert.Null(MysqlNames.OriginOf("shop-local/my_db_20261231_235901.sql.gz"));
+        Assert.Equal("my_db", MysqlNames.DatabaseOf("mysql/shop/my_db/my_db_prod_20261231_235901Z.sql.gz"));
         Assert.Equal("my_db", MysqlNames.DatabaseOf("t/my_db_20261231_235901.sql.gz"));
         Assert.Equal("my_db", MysqlNames.DatabaseOf("t/my_db_20261231_235901_2.sql.gz"));
         Assert.Equal("by-hand", MysqlNames.DatabaseOf("by-hand.sql"));
     }
 
     [Theory]
-    [InlineData("", "t/x.sql.gz", "t/x.sql.gz")]
+    [InlineData(null, EMysqlMode.Container, "shop-mysql-container", "", null, "shop")]
+    [InlineData(null, EMysqlMode.Container, "shop-mysql", "", "prod", "shop")]
+    [InlineData(null, EMysqlMode.Container, "db", "", null, "db")]
+    [InlineData(null, EMysqlMode.Container, "mysql", "", null, "mysql")]
+    [InlineData(null, EMysqlMode.Container, "mysql-container", "", null, "mysql")]
+    [InlineData(null, EMysqlMode.Direct, null, "db.example.com", "prod", "db.example.com")]
+    [InlineData(null, EMysqlMode.Direct, null, "127.0.0.1", "prod", "prod")]
+    [InlineData(null, EMysqlMode.Direct, null, "localhost", null, "localhost")]
+    [InlineData(" main ", EMysqlMode.Container, "shop-mysql-container", "", null, "main")]
+    public void ServerName(string? configured, EMysqlMode mode, string? container, string address, string? host, string expected) =>
+        Assert.Equal(expected, MysqlNames.ServerNameOf(configured, mode, container, address, host));
+
+    /// <summary>The bucket is used for other things too.</summary>
+    [Theory]
+    [InlineData("other/x.sql.gz")]
+    [InlineData("mysql/x.sql.gz")]
+    [InlineData("mysqlx/a/b/c.sql.gz")]
+    [InlineData("mysql/a/b/c/d.sql.gz")]
+    [InlineData("mysql/../b/c.sql.gz")]
+    [InlineData("container-local/shop_20260101_000000.sql.gz")]
+    public async Task Bucket_OnlyOurFolder(string file)
+    {
+        _app.WriteConfig("""{ "s3": { "endpoint": "http://127.0.0.1:1", "bucket": "b", "accessKey": "a", "secretKey": "s" } }""");
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => _bucket.DeleteAsync(file, default))).Status);
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiException>(() => _bucket.DownloadAsync(new MemoryOutputWriter(), file, default))).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _bucket.StartUpload(file)).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _bucket.StartDownload(file)).Status);
+    }
+
+    [Fact]
+    public void OldDumps_AreStillListed_WithTheirTarget()
+    {
+        string old = AddDump("container-local/shop_20260101_000000.sql.gz", CompleteDump);
+        string prod = AddDump("mysql/live/shop/shop_local_20260101_000000Z.sql.gz", CompleteDump);
+        Assert.Equal(2, _store.List().Count);
+        Assert.Equal(new DumpOrigin("container-local", "db", "local"), _inspector.OriginOf(old, null));
+        Assert.Equal(new DumpOrigin("locked", "live", "local"), _inspector.OriginOf(prod, null)); // the target whose database it is
+        Assert.Equal(new DumpOrigin(null, "live", "prod"), _inspector.OriginOf("mysql/live/shop/shop_prod_20260101_000000Z.sql.gz", null));
+    }
+
+    [Theory]
+    [InlineData("", "mysql/t/x.sql.gz", "mysql/t/x.sql.gz")]
     [InlineData("mysql-dumps/", "t/x.sql.gz", "mysql-dumps/t/x.sql.gz")]
     [InlineData("/a/b", "t/x.sql.gz", "a/b/t/x.sql.gz")]
     public void S3Key(string prefix, string name, string expected) => Assert.Equal(expected, S3Storage.KeyOf(prefix, name));

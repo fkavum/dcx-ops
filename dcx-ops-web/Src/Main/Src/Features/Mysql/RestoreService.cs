@@ -31,6 +31,7 @@ public sealed partial class RestoreService(
         else
         {
             bucket.RequireConfigured();
+            MysqlNames.CheckInFolder(request.File);
         }
 
         return jobs.Start(new JobRequest("mysql-restore", $"Restore {request.File} into {database} on {target.Name}")

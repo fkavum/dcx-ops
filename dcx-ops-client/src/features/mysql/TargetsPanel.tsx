@@ -69,7 +69,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
       ),
     },
     { key: 'database', title: 'Database', width: 130, render: (target) => target.database },
-    { key: 'where', title: 'Where', width: 260, render: (target) => target.where },
+    { key: 'where', title: 'Where', width: 330, render: (target) => target.where },
     !project && {
       key: 'project',
       title: 'Project',

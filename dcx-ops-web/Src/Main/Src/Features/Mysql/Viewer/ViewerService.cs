@@ -111,7 +111,8 @@ public sealed class ViewerService(IConfigStore configStore, MysqlInspector inspe
             }
         }
 
-        return result with { Columns = result.Columns.Take(columns.Count).ToList(), Rows = result.Rows.Select(row => row[..columns.Count]).ToList() };
+        // LEFT(…) has a type of its own; the table's is the one to show.
+        return result with { Columns = columns.Select((column, i) => result.Columns[i] with { Type = column.Type }).ToList(), Rows = result.Rows.Select(row => row[..columns.Count]).ToList() };
     }, cancellationToken);
 
     public Task<CountResult> CountAsync(string target, CountRequest request, CancellationToken cancellationToken) => ReadAsync(target, Time * SlowFactor, async session =>

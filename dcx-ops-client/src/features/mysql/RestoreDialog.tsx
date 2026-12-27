@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { JobInfo } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
 import { formatBytes, formatTime } from '../../components/format'
-import { folderOfTarget, useDatabases, useStartJob, useTables, type Dump, type RestoreRequest, type TargetInfo } from './api'
+import { useDatabases, useStartJob, useTables, type Dump, type RestoreRequest, type TargetInfo } from './api'
 
 interface RestoreDialogProps {
   /** What is known already; the rest is chosen here. */
@@ -209,7 +209,7 @@ const describeDump = ({ details, database, takenAt, size, local }: Dump) =>
 /** Never a locked one: its own target, else a local one of the same project. */
 function suggestTarget(dump: Dump | undefined, targets: TargetInfo[], projectId: string | undefined) {
   const usable = targets.filter((target) => !target.protected && !target.problem)
-  const own = targets.find((target) => folderOfTarget(target.name) === dump?.folder)
+  const own = targets.find((target) => target.name === dump?.origin.target)
   const projects = projectId ? [projectId] : (own?.projects ?? [])
   return (
     usable.find((target) => target === own) ??

@@ -55,7 +55,7 @@ public sealed class S3Settings(IConfigStore configStore, S3Storage storage)
         int step = 0;
         List<S3Check> checks = [];
         string prefix = S3Storage.NormalizePrefix(s3.Prefix);
-        string key = $"{prefix}.dcx-ops-test-{Guid.NewGuid():N}";
+        string key = $"{prefix}tmp/dcx-ops-connection-test-{Guid.NewGuid():N}";
         string where = prefix.Length == 0 ? "in the whole bucket" : $"under {prefix}";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(AnswerTime);

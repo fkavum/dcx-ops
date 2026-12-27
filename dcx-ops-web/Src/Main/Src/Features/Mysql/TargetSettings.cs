@@ -11,9 +11,10 @@ namespace Main.Features.Mysql;
 /// <summary>A target as the page sends it. A password that comes back masked, or not at all, means the stored one.</summary>
 /// <param name="Projects">Ids of the projects that list it.</param>
 /// <param name="Environment">Empty: chosen from the host.</param>
+/// <param name="Server">Empty: chosen from the container or the address.</param>
 public sealed record TargetForm(
     string? Name, List<string>? Projects, string? Environment, EMysqlMode Mode, string? Host, string? Container, string? Address, int Port,
-    string? Database, string? User, string? Password, bool Protected);
+    string? Database, string? User, string? Password, bool Protected, string? Server = null);
 
 /// <param name="Original">The stored target this form belongs to; null for a new one.</param>
 public sealed record TestTargetRequest(string? Original, TargetForm Form);
@@ -27,7 +28,7 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
 
     /// <summary>What the file gets: a null removes the field, the names are those of <see cref="MysqlTargetConfig"/>.</summary>
     private sealed record Entry(
-        string Name, string? Environment, EMysqlMode Mode, string? Host, string? Container, string? Address, int? Port, string Database, string User, string? Password, bool Protected);
+        string Name, string? Environment, string? Server, EMysqlMode Mode, string? Host, string? Container, string? Address, int? Port, string Database, string User, string? Password, bool Protected);
 
     /// <param name="original">The target to change; null for a new one.</param>
     public void Save(string? original, TargetForm form)
@@ -49,7 +50,7 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
             }
 
             bool isDirect = target.Mode == EMysqlMode.Direct;
-            ConfigText.Merge(stored, new Entry(target.Name, target.Environment, target.Mode, target.Host, target.Container, isDirect ? target.Address : null, isDirect ? target.Port : null,
+            ConfigText.Merge(stored, new Entry(target.Name, target.Environment, target.Server, target.Mode, target.Host, target.Container, isDirect ? target.Address : null, isDirect ? target.Port : null,
                 target.Database, target.User, target.Password, target.Protected));
             text = ConfigText.SetSection(text, Section, targets);
             return SetProjects(text, original, target.Name, (form.Projects ?? []).ToHashSet());
@@ -108,6 +109,7 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
         {
             Name = Text(form.Name) ?? throw ApiException.BadRequest("Give the target a name."),
             Environment = Text(form.Environment),
+            Server = Text(form.Server) is { } server ? MysqlNames.CheckServer(server) : null,
             Mode = form.Mode,
             Host = config.IsLocalHost(host) ? null : host,
             Container = form.Mode == EMysqlMode.Container ? Text(form.Container) ?? throw ApiException.BadRequest("Which container?") : null,

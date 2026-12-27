@@ -32,7 +32,7 @@ export function CellDialog({ columns, row, number, column, onClose }: CellDialog
             <Text c="dimmed" fz="xs">
               {describe(columns[column!], cell)}
             </Text>
-            <Value cell={cell} block isJson={columns[column!].type === 'JSON' || isJson(cell)} />
+            <Value cell={cell} block isJson={columns[column!].type.toLowerCase() === 'json' || isJson(cell)} />
           </>
         )}
         <Group gap="xs">

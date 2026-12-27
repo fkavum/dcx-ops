@@ -36,6 +36,11 @@ public static partial class ConfigValidator
         foreach (MysqlTargetConfig target in config.MysqlTargets)
         {
             CheckHost(target.Host, $"mysqlTargets/{target.Name}");
+            if (!string.IsNullOrWhiteSpace(target.Server) && !target.Server.Trim().All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+            {
+                warnings.Add($"mysqlTargets/{target.Name}: server \"{target.Server}\" may only hold letters, digits, '.', '_' and '-'");
+            }
+
             if (target.Mode == EMysqlMode.Container && string.IsNullOrEmpty(target.Container))
             {
                 warnings.Add($"mysqlTargets/{target.Name}: mode is container but no container is set");

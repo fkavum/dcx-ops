@@ -107,6 +107,8 @@ export interface MysqlTargetConfig {
   password: string | null
   /** The group it is shown in; empty: chosen from the host. */
   environment: string | null
+  /** First folder of its dumps; empty: from the container or the address. */
+  server: string | null
   protected: boolean
 }
 

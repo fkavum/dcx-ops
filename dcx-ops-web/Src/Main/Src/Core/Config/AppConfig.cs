@@ -323,6 +323,12 @@ public sealed class MysqlTargetConfig
     /// <summary>"local", "dev", "prod", …: the group it is shown in. Empty: "local" on this PC, else the name of the host.</summary>
     public string? Environment { get; set; }
 
+    /// <summary>
+    /// Short name of the MySQL server, the same for its local, dev and prod one: dumps go to mysql/&lt;server&gt;/&lt;database&gt;/.
+    /// Empty: from the container ("shop-mysql-container" is "shop") or the address.
+    /// </summary>
+    public string? Server { get; set; }
+
     /// <summary>Restore is locked for this target.</summary>
     public bool Protected { get; set; }
 }
@@ -348,7 +354,7 @@ public sealed class S3Config
     [Secret] public string? AccessKey { get; set; }
     [Secret] public string? SecretKey { get; set; }
 
-    /// <summary>Key prefix of everything the app stores, e.g. "mysql-dumps/".</summary>
+    /// <summary>A folder in the bucket for everything the app stores there. Usually empty: each feature has its own folder below it, dumps "mysql/".</summary>
     public string Prefix { get; set; } = "";
 
     public bool ForcePathStyle { get; set; } = true;

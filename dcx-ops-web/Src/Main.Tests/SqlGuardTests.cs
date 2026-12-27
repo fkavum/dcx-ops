@@ -10,7 +10,7 @@ public sealed class SqlGuardTests
     [InlineData("SELECT 1", "SELECT 1")]
     [InlineData("  select * from t ; \n ;", "select * from t")]
     [InlineData("SELECT 1 -- done; DROP TABLE t\n", "SELECT 1")]
-    [InlineData("-- first\nSELECT/* a\nb */1 # end", "SELECT  \n1")]
+    [InlineData("-- first\nSELECT/* a\nb */1 # end", "SELECT \n1")]
     [InlineData("(SELECT 1) UNION (SELECT 2) LIMIT 1", null)]
     [InlineData("((SELECT 1))", null)]
     [InlineData("SELECT ';DROP TABLE t', \"it''s /* no comment */\", 'a\\'; DELETE', 'b'';'", null)]

@@ -16,6 +16,8 @@ export interface TargetInfo {
   problem: string | null
   /** The group it is shown in. */
   environment: string
+  /** First folder of its dumps. */
+  server: string
   /** The same as problem, for the viewer. */
   browseProblem: string | null
 }
@@ -56,12 +58,20 @@ export interface DumpDetails {
   views: string[]
 }
 
+/** Where a dump came from; the target is the one of the present config that stands for that place. */
+export interface DumpOrigin {
+  target: string | null
+  server: string | null
+  environment: string | null
+}
+
 interface LocalDump {
   file: string
   database: string
   size: number
   takenAt: string
   details: DumpDetails | null
+  origin: DumpOrigin
 }
 
 interface BucketDump {
@@ -69,6 +79,7 @@ interface BucketDump {
   database: string
   size: number
   uploadedAt: string
+  origin: DumpOrigin
 }
 
 export interface S3Status {
@@ -82,8 +93,7 @@ export interface S3Status {
 /** One dump, on this PC, in the bucket, or both. */
 export interface Dump {
   file: string
-  /** The folder it is in: the target's name with special characters replaced. */
-  folder: string
+  origin: DumpOrigin
   database: string
   size: number
   takenAt: string
@@ -148,16 +158,16 @@ export function useDumps() {
   })
 
   const dumps = new Map<string, Dump>()
-  for (const { file, database, size, takenAt, details } of local.data ?? []) {
-    dumps.set(file, { file, folder: folderOf(file), database, size, takenAt, local: true, bucket: false, differs: false, details })
+  for (const { file, database, size, takenAt, details, origin } of local.data ?? []) {
+    dumps.set(file, { file, origin, database, size, takenAt, local: true, bucket: false, differs: false, details })
   }
-  for (const { file, database, size, uploadedAt } of remote.data ?? []) {
+  for (const { file, database, size, uploadedAt, origin } of remote.data ?? []) {
     const known = dumps.get(file)
     dumps.set(
       file,
       known
         ? { ...known, bucket: true, differs: known.size !== size }
-        : { file, folder: folderOf(file), database, size, takenAt: timeInName(file) ?? uploadedAt, local: false, bucket: true, differs: false, details: null },
+        : { file, origin, database, size, takenAt: timeInName(file) ?? uploadedAt, local: false, bucket: true, differs: false, details: null },
     )
   }
 
@@ -171,21 +181,24 @@ export function useDumps() {
   }
 }
 
-const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')))
-
-/** The app writes the local time of the PC that made the dump into the name. */
+/** "…_20261231_225900Z.sql.gz" */
 function timeInName(file: string): string | undefined {
-  const match = /_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)(_\d+)?\.sql/.exec(file)
+  const match = /_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)Z(_\d+)?\.sql/.exec(file)
   if (!match) return undefined
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
-  const time = new Date(year, month - 1, day, hour, minute, second)
+  const time = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
   return Number.isNaN(time.getTime()) ? undefined : time.toISOString()
 }
 
-/** Same rule as MysqlNames.FolderOf. */
-export const folderOfTarget = (target: string) => {
-  const name = target.replace(/[^A-Za-z0-9._-]/g, '_')
-  return /^\.*$/.test(name) ? '_' : name
+/** Only what is where this version puts dumps can go to the bucket. */
+export const canUpload = (file: string) => /^mysql\/[^/]+\/[^/]+\/[^/]+$/.test(file)
+
+/** What an empty "Server" means. Same rule as MysqlNames.ServerNameOf. */
+export function serverNameOf({ mode, container, address, host }: Pick<TargetForm, 'mode' | 'container' | 'address' | 'host'>) {
+  const isHere = ['', 'localhost', '127.0.0.1', '::1'].includes(address.trim().toLowerCase())
+  const name =
+    mode === 'container' ? container.trim().replace(/(?<=.)-container$/i, '').replace(/(?<=.)-mysql$/i, '') : isHere ? host || 'localhost' : address.trim()
+  return name.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^[._-]+/, '') || 'mysql'
 }
 
 /** Twin of TargetForm. Without a password the stored one stays. */
@@ -193,6 +206,7 @@ export interface TargetForm {
   name: string
   projects: string[]
   environment: string
+  server: string
   mode: 'direct' | 'container'
   host: string
   container: string

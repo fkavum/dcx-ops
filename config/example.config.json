@@ -141,7 +141,8 @@
     ]
   },
 
-  // Databases that can be dumped and restored.
+  // Databases that can be looked at, dumped and restored. Easier to add and to test on a Databases page. A project shows the ones it
+  // names in its "databases".
   "mysqlTargets": [
     {
       "name": "my-app-local",
@@ -159,6 +160,9 @@
       "database": "my_app",
       "user": "root",
       "password": "CHANGE_ME",
+      "environment": "prod", // the group it is shown in; default: "local" on this PC, else the name of the host
+      "server": "main", // first folder of its dumps, mysql/<server>/<database>/; the same for the local, dev and prod one of a server.
+                        // Default: from the container ("shop-mysql-container" is "shop") or the address
       "protected": true // restore is locked
     },
     {
@@ -172,15 +176,22 @@
     }
   ],
 
+  // Limits of the read-only database viewer. These are the defaults; the section can be left out.
+  "databaseViewer": {
+    "pageSize": 200, // rows per page
+    "maxRows": 5000, // no request returns more
+    "timeoutSeconds": 20 // then the query is stopped on the server; counting and checksums get four times as long
+  },
+
   // Any S3-compatible storage for the dumps. Leave the section out to keep dumps local.
   // Easier to fill in and to test on General / Settings.
   "s3": {
     "endpoint": "https://CHANGE_ME.example.com",
     "region": "us-east-1",
-    "bucket": "CHANGE_ME",
+    "bucket": "CHANGE_ME", // may be shared with other things: dumps stay in its folder mysql/
     "accessKey": "CHANGE_ME",
     "secretKey": "CHANGE_ME",
-    "prefix": "mysql-dumps/",
+    "prefix": "", // a folder in front of mysql/, when the app shall not use the top of the bucket
     "forcePathStyle": true
   },
 

@@ -64,9 +64,9 @@ secrets: never return a config object from a controller. `GET /api/config` is th
 `Update` changes the file: validated, written in one step, old one kept in `backups/`, in use at once. Change the text with `ConfigText`
 (`GetSection`, `SetSection`, `Merge`, `ReplaceValues`, `FindValues`), which leaves the rest of the file as the user wrote it; never
 serialize the whole `AppConfig`. A secret that comes back from a form goes through `SecretMask.Restore(sent, stored)`: null or the
-mask means "not changed". Examples: `S3Settings`, `SshHostSettings`.
+mask means "not changed". Examples: `S3Settings`, `SshHostSettings`, `TargetSettings`.
 
-`AppConfig`: `ProjectsRoot`, `Hosts`, `Projects`, `General` (cross-project scripts), `MysqlTargets`, `S3` (null when absent), `Ssh`, `Tools`, plus
+`AppConfig`: `ProjectsRoot`, `Hosts`, `Projects`, `General` (cross-project scripts), `MysqlTargets`, `DatabaseViewer`, `S3` (null when absent), `Ssh`, `Tools`, plus
 
 ```csharp
 HostConfig? FindHost(string? name);
@@ -79,6 +79,10 @@ All types and the meaning of each field: `Core/Config/AppConfig.cs`. Things that
 
 - **Paths**: `ConfigPaths.For(config, project, host)` (project null = General, host null = this PC), then `.Resolve(path)`, `.Root`, and
   `.ExpandToken(text)` for `{projectsRoot}` in arguments. Never combine `RootPath` yourself: it is relative.
+- S3 is shared: a feature uses `S3Storage` only with names in a folder of its own (dumps: `mysql/`, `MysqlNames.CheckInFolder`).
+- The environment of a MySQL target is `MysqlInspector.EnvironmentOf`, not its field alone.
+- To read from a database inside a request use `MysqlSessions.ReadAsync` (`Features/Mysql/Viewer`): a read-only session with limits. Statements of
+  the user go through `SqlGuard.Check` first. See [mysql.md](mysql.md).
 - `HostConfig.Alias` is `SshAlias`, or `Name` when that is empty. Use it for ssh.
 - `ScriptArgConfig`: each arg passes at most one argument, in list order. Text and choice: `{value}` in `Format` is
   replaced, an empty value passes nothing. Flag: `Format` itself is passed when on; `Default` is `"true"`/`"false"`.
@@ -146,6 +150,7 @@ public interface IProcessRunner
 {
     Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter output, CancellationToken cancellationToken);
     Task<CapturedResult> CaptureAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default);
+    IOpenProgram Open(ProcessSpec spec);   // Input, Output, ErrorText, WaitAsync; you talk to it, and you dispose it
 }
 
 public sealed record CapturedResult(int ExitCode, string StdOut, string StdErr, bool TimedOut) { bool Succeeded { get; } }
@@ -293,7 +298,7 @@ The page is the default export of its file and starts with `<Page title="…">`.
 ## 8. Client building blocks
 
 Requests (`api/client.ts`): `api.get<T>('/scripts')`, `.post<T>(path, body)`, `.put`, `.delete`; paths are relative to `/api`.
-They throw `ApiError`, whose `message` can be shown as it is. Use TanStack Query for data; keep a feature's types and hooks in
+`get` and `post` take an `AbortSignal` as last argument. They throw `ApiError`, whose `message` can be shown as it is. Use TanStack Query for data; keep a feature's types and hooks in
 its folder. Core types are in `api/types.ts`.
 
 Shared hooks (`api/hooks.ts`): `useConfig()`, `useSystemInfo()`, `useTools()`,
@@ -309,6 +314,7 @@ On top of that:
 | `components/FolderField` | `label, description, placeholder, value, onChange` | A folder on this PC: typed or picked from a list |
 | `components/Panel` | `title, hint, actions, flush, children` | Bordered block. `flush` for a table inside |
 | `components/CollapsibleGroup` | `title, count, state, actions, opened, onToggle, children` | One part of a list that opens and closes, several in a `<Panel flush>`. The page keeps `opened` |
+| `components/EnvironmentTag` | `name` | "local", "dev", "prod"; only production is filled red. `components/environments`: `isProduction`, `sortEnvironments` |
 | `components/DataTable` | `columns, rows, rowKey, onRowClick, empty` | Tables. `Column<T>`: `key, title, render, width, align` |
 | `components/ConfirmDialog` | `opened, title, children, confirmLabel, danger, requireText, onConfirm, onClose` | `requireText`: must be typed first. `onConfirm` may return a promise; an error keeps the dialog open and is shown |
 | `components/TerminalPane` | `streamId, title, height, actions, onEnd` | Live output of a job or tail, with find, pause, clear, reconnect. Its ⛶ button (or a double-click on the title) fills the window, Esc leaves. Fills its parent unless `height` is set |
@@ -329,6 +335,9 @@ After starting a job: `navigate('/general/jobs/' + job.id)`, or show `<JobView j
 `dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)`, `Config`, `Tools`, `Runner`,
 `Jobs`, `NewJobService()` (as after a restart), `FakeSshDir()` (for `ssh.dir`, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
 through HTTP and the WebSocket. Put a feature's tests in its own file.
+
+`DCX_OPS_TEST_DOCKER=1 dotnet test` also runs the viewer's tests against a real MySQL (`[DockerFact]`). They start a container of their own from `mysql:8.0` and
+remove it; without the variable they are skipped.
 
 Several people or agents at once: give each run its own `DCX_OPS_PORT` and `DCX_OPS_DATA` (and `DCX_OPS_CLIENT_PORT` with `--dev`).
 Building into the same `bin/` folder at the same time can still collide; use separate checkouts for that.

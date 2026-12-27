@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom'
 import type { JobInfo } from '../../api/types'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DataTable, type Column } from '../../components/DataTable'
+import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { ErrorNote } from '../../components/ErrorNote'
 import { formatBytes, formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
-import { deleteDump, folderOfTarget, useStartJob, type Dump, type TargetInfo, type useDumps } from './api'
+import { canUpload, deleteDump, useStartJob, type Dump, type TargetInfo, type useDumps } from './api'
 import { browseUrl } from './viewer/links'
 
 interface DumpsPanelProps {
@@ -29,9 +30,9 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
   const [deleting, setDeleting] = useState<{ dump: Dump; where: 'local' | 'bucket' }>()
   const [filter, setFilter] = useState<string | null>(null)
 
-  const nameOf = (folder: string) => targets.find((target) => folderOfTarget(target.name) === folder)?.name ?? folder
-  const groupOf = (dump: Dump) => `${nameOf(dump.folder) || 'dumps folder'} / ${dump.database}`
-  const mine = all.dumps.filter((dump) => !shown || shown.some((target) => folderOfTarget(target.name) === dump.folder))
+  const nameOf = ({ origin, details }: Dump) => origin.target ?? details?.target ?? origin.server ?? 'dumps folder'
+  const groupOf = (dump: Dump) => `${nameOf(dump)} / ${dump.database}`
+  const mine = all.dumps.filter((dump) => !shown || shown.some(({ name, server, environment, database }) => name === dump.origin.target || (server === dump.origin.server && environment === dump.origin.environment && database === dump.database)))
   const groups = [...new Set(mine.map(groupOf))].sort()
   const selected = filter !== null && groups.includes(filter) ? filter : null
   const rows = mine.filter((dump) => selected === null || groupOf(dump) === selected)
@@ -48,10 +49,11 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
               {dump.database}
             </Text>
             <Text fz="sm" c="dimmed">
-              {nameOf(dump.folder)}
+              {nameOf(dump)}
             </Text>
-            {targets.some(({ name, browseProblem }) => name === nameOf(dump.folder) && !browseProblem) && (
-              <Anchor component={Link} to={browseUrl(base, nameOf(dump.folder), dump.database)} fz="xs" title="The database it was taken from, as it is now">
+            {dump.origin.environment && <EnvironmentTag name={dump.origin.environment} />}
+            {targets.some(({ name, browseProblem }) => name === dump.origin.target && !browseProblem) && (
+              <Anchor component={Link} to={browseUrl(base, dump.origin.target!, dump.database)} fz="xs" title="The database it was taken from, as it is now">
                 Browse this database
               </Anchor>
             )}
@@ -94,7 +96,7 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
         ) : (
           bucket?.configured &&
           !all.bucketError && (
-            <Button size="compact-xs" variant="default" disabled={upload.isPending} onClick={() => upload.mutate({ file: dump.file })}>
+            <Button size="compact-xs" variant="default" disabled={upload.isPending || !canUpload(dump.file)} title={canUpload(dump.file) ? undefined : 'Only dumps in mysql/<server>/<database>/ go to the bucket'} onClick={() => upload.mutate({ file: dump.file })}>
               Upload
             </Button>
           )
@@ -136,7 +138,7 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
       hint={
         bucket && (
           <>
-            {bucket.configured ? `S3: ${bucket.bucket}/${bucket.prefix}` : `S3 is off: ${bucket.problem}`}{' '}
+            {bucket.configured ? `S3: ${bucket.bucket}/${bucket.prefix}mysql/` : `S3 is off: ${bucket.problem}`}{' '}
             <Anchor component={Link} to="/general/settings#s3" fz="xs">
               {bucket.configured ? 'Change' : 'Set it up'}
             </Anchor>

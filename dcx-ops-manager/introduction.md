@@ -27,7 +27,7 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd)
 |---|---|
 | Run | `dcx-ops-manager/tools/run.sh` (`run.cmd` on Windows): builds what changed, starts, opens the browser |
 | Develop | `run.sh --dev`: Vite with hot reload on 20720, and the self test buttons |
-| Backend tests | `cd dcx-ops-web && dotnet test` (needs bash) |
+| Backend tests | `cd dcx-ops-web && dotnet test` (needs bash); `DCX_OPS_TEST_DOCKER=1` adds the ones with a throwaway MySQL |
 | Client check | `cd dcx-ops-client && npm run build && npm run lint` |
 | Second instance | set `DCX_OPS_PORT`, `DCX_OPS_DATA`, and for `--dev` `DCX_OPS_CLIENT_PORT`; two instances cannot share a data folder |
 
@@ -47,7 +47,7 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd)
 | [ssh.md](docs/ssh.md) | The app's own ssh, commands on hosts, `dcx` |
 | [scripts.md](docs/scripts.md) | Scripts, arguments, remote runs in `screen` |
 | [logs-services.md](docs/logs-services.md) | Live logs, start and stop |
-| [mysql.md](docs/mysql.md) | Dumps, restores, S3 |
+| [mysql.md](docs/mysql.md) | Targets, the read-only viewer, dumps, restores, S3 |
 | [status.md](docs/status.md) | What is online: deployed endpoints, hosts, databases, S3, services |
 
 ## Config
@@ -60,7 +60,8 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd)
 | `hosts` | name, kind (`local`, `remote`, `git`), sshAlias, address, port, user, key (name of an ssh key), projectsRoot (on that host) |
 | `projects` | id, name, rootPath, `services` (container, ports, logSources), `scripts` (path, args, host, runner), `databases` (names from mysqlTargets), `environments` (deployed endpoints for the Status pages), `repos` (git repositories to clone), `sharedRepos` |
 | `general` | rootPath, `scripts` and `repos` that belong to no single project |
-| `mysqlTargets` | name, mode (`direct`, `container`), host, container or address and port, database, user, password, protected |
+| `mysqlTargets` | name, mode (`direct`, `container`), host, container or address and port, database, user, password, environment, server (folder of its dumps), protected |
+| `databaseViewer` | pageSize, maxRows, timeoutSeconds |
 | `s3` | endpoint, region, bucket, accessKey, secretKey, prefix, forcePathStyle |
 | `ssh` | dir (default `~/.dcx-ops/ssh`), defaultKey |
 | `tools` | optional paths of programs the app does not find by itself |
@@ -69,7 +70,8 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd)
 host: that host's `projectsRoot`, then the path. `{projectsRoot}` inside a script argument or `env` value becomes the root as well.
 Absolute paths and `~/…` are taken as they are, for what lies outside the projects folder. `ConfigPaths` resolves all of it.
 
-**Edited in two ways.** By hand, or on the page: projects root and S3 on General / Settings, hosts and keys on General / Hosts / SSH.
+**Edited in two ways.** By hand, or on the page: projects root and S3 on General / Settings, hosts and keys on General / Hosts / SSH,
+MySQL targets on the Databases pages.
 The page replaces only the section it changes (comments elsewhere stay), writes the file in one step, and first copies the old one to
 `config/backups/` (the newest 20 stay).
 
@@ -78,6 +80,8 @@ The file is re-read when it changes. Broken references and left-over `CHANGE_ME`
 ## Rules
 
 - Everything that runs a program and should be remembered is a **job**; a live view that should not is a **tail**.
+- The database viewer only reads. A statement typed there is the one thing the client may send as it is; it goes through `SqlGuard` into a
+  read-only session ([mysql.md](docs/mysql.md)).
 - There is no endpoint that runs a command sent by the client. A feature's endpoint takes ids (project, script, target)
   and builds the command from the config.
 - A GET never changes anything: the protection against other web pages (`LocalOnlyMiddleware`) relies on it.

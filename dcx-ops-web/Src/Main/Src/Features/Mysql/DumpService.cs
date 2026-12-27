@@ -27,8 +27,8 @@ public sealed class DumpService(MysqlInspector inspector, MysqlCommands commands
             (_, false) => $" ({tables.Count} tables)",
             _ => $" ({tables.Count} tables, structure only)",
         };
-        // The real name has the time at which the dump starts, which may be later when it has to wait.
-        string shownPath = Path.Combine(store.Root, MysqlNames.FolderOf(target.Name), $"{database}_TIME.sql.gz");
+        // The real name has the time at which the dump starts, which is later when it has to wait.
+        string shownPath = store.PathOf(MysqlNames.DumpName(MysqlInspector.ServerNameOf(target), database, inspector.EnvironmentOf(target), DateTime.UtcNow));
         return jobs.Start(new JobRequest("mysql-dump", $"Dump {database} from {target.Name}{what}")
         {
             Project = inspector.ProjectOf(target.Name),
@@ -64,7 +64,7 @@ public sealed class DumpService(MysqlInspector inspector, MysqlCommands commands
                             ?? throw ApiException.NotFound($"There is no database {database} on {target.Name}.");
         context.WriteLine($"MySQL {server.Version}, {database}: {info.Tables} tables, about {ProgressLine.Format(info.Bytes)}");
 
-        string file = store.NewName(target.Name, database);
+        string file = store.NewName(MysqlInspector.ServerNameOf(target), database, inspector.EnvironmentOf(target));
         string path = store.PathOf(file);
         context.SetMeta(beforeRestore ? "savedAs" : "file", file);
         DateTime takenAt = DateTime.UtcNow;
@@ -101,6 +101,9 @@ public sealed class DumpService(MysqlInspector inspector, MysqlCommands commands
 
             store.SaveDetails(file, new DumpDetails(target.Name, database, server.Version, takenAt, seconds)
             {
+                Server = MysqlInspector.ServerNameOf(target),
+                Environment = inspector.EnvironmentOf(target),
+                Where = inspector.DescribePlace(target),
                 Size = new FileInfo(path).Length,
                 SqlSize = report.SqlSize,
                 Sha256 = report.Sha256,

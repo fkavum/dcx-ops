@@ -55,7 +55,8 @@ public sealed class MysqlController(
     public JobInfo Restore(RestoreRequest request) => restores.Start(request);
 
     [HttpGet("dumps")]
-    public IReadOnlyList<LocalDump> LocalDumps() => store.List();
+    public IReadOnlyList<LocalDump> LocalDumps() =>
+        store.List().Select(dump => dump with { Origin = inspector.OriginOf(dump.File, dump.Details) }).ToList();
 
     [HttpDelete("dumps")]
     public void DeleteLocal(string file) => store.Delete(file);
