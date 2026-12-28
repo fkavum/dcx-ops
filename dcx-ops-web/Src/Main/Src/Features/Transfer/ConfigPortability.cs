@@ -31,14 +31,25 @@ public static partial class ConfigPortability
         {
             string where = $"projects/{project.Id}";
             Check($"{where}/rootPath", project.RootPath);
-            Scripts(where, project.Scripts);
+            Scripts(where, project.Scripts, project);
             foreach (ServiceConfig service in project.Services)
             {
-                foreach (LogSourceConfig source in service.LogSources.Where(source => source.Type == ELogSourceType.File && config.IsLocalHost(source.Host)))
+                string serviceWhere = $"{where}/services/{service.Name}";
+                foreach (LogSourceConfig source in service.Environments.Where(place => project.FindEnvironment(place.Environment) is { } environment && IsHere(environment))
+                             .SelectMany(place => place.LogSources).Where(source => source.Type == ELogSourceType.File))
                 {
-                    Check($"{where}/services/{service.Name}/{source.Name}", source.Path);
+                    Check($"{serviceWhere}/{source.Name}", source.Path);
                 }
+
+                foreach (ServiceStartConfig start in service.Start)
+                {
+                    Run($"{serviceWhere}/start/{start.Mode}", start.Compose, start.Command);
+                }
+
+                Run($"{serviceWhere}/stop", service.Stop?.Compose, service.Stop?.Command);
             }
+
+            Run($"{where}/stop", null, project.Stop?.Command);
         }
 
         return found;
@@ -51,9 +62,19 @@ public static partial class ConfigPortability
             }
         }
 
-        void Scripts(string where, List<ScriptConfig> scripts)
+        bool IsHere(EnvironmentConfig environment) => environment.IsLocal || (!string.IsNullOrEmpty(environment.Host) && config.IsLocalHost(environment.Host));
+
+        void Run(string where, ComposeConfig? compose, CommandConfig? command)
         {
-            foreach (ScriptConfig script in scripts.Where(script => config.IsLocalHost(script.Host)))
+            Check($"{where}/workingDirectory", compose?.WorkingDirectory ?? command?.WorkingDirectory);
+            compose?.Files.ForEach(file => Check($"{where}/files", file));
+            Check($"{where}/envFile", compose?.EnvFile);
+            Check($"{where}/program", command?.Program);
+        }
+
+        void Scripts(string where, List<ScriptConfig> scripts, ProjectConfig? project = null)
+        {
+            foreach (ScriptConfig script in scripts.Where(script => string.IsNullOrEmpty(script.Environment) ? config.IsLocalHost(script.Host) : project?.FindEnvironment(script.Environment) is { } environment && IsHere(environment)))
             {
                 string scriptWhere = $"{where}/scripts/{script.Id}";
                 Check($"{scriptWhere}/path", script.Path);
@@ -86,7 +107,7 @@ public static partial class ConfigPortability
     /// The config for this PC: its own projects root and ssh folder, separators that work here, and of the program paths only
     /// the ones that exist here.
     /// </summary>
-    /// <param name="exported">Is not changed.</param>
+    /// <param name="exported">With the definitions of the projects in it, see <see cref="ExportFile.Assemble"/>. Is not changed.</param>
     /// <param name="ownTools">The "tools" of this PC so far; they win.</param>
     /// <param name="defaultSshDir">What applies when the config says nothing.</param>
     public static JsonObject Adapt(
@@ -163,16 +184,37 @@ public static partial class ConfigPortability
             .Select(host => Text(host["name"]) ?? "").ToHashSet();
         foreach (JsonObject owner in Items(config["projects"]).Append(config["general"] as JsonObject).OfType<JsonObject>())
         {
+            HashSet<string> remote = Items(owner["environments"]).Where(environment => !IsLocalName(Text(environment["name"])) && !IsLocalName(Text(environment["host"])) && !IsLocal(environment))
+                .Select(environment => Text(environment["name"]) ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
             Fix(owner, "rootPath");
-            foreach (JsonObject script in Items(owner["scripts"]).Where(IsLocal))
+            Fix(owner, "file");
+            foreach (JsonObject script in Items(owner["scripts"]).Where(script => IsLocal(script) && !remote.Contains(Text(script["environment"]) ?? "")))
             {
                 Fix(script, "path");
                 Fix(script, "workingDirectory");
             }
 
-            foreach (JsonObject source in Items(owner["services"]).SelectMany(service => Items(service["logSources"])).Where(IsLocal))
+            foreach (JsonObject service in Items(owner["services"]))
             {
-                Fix(source, "path");
+                foreach (JsonObject source in Items(service["environments"]).Where(place => !remote.Contains(Text(place["environment"]) ?? "")).SelectMany(place => Items(place["logSources"])))
+                {
+                    Fix(source, "path");
+                }
+
+                foreach (JsonObject run in Items(service["start"]).Append(service["stop"] as JsonObject).OfType<JsonObject>())
+                {
+                    FixRun(run);
+                }
+            }
+
+            foreach (JsonObject launcher in Items(owner["modes"]).Select(mode => (mode["start"] as JsonObject)?["launcher"]).OfType<JsonObject>())
+            {
+                Fix(launcher, "outputFolder");
+            }
+
+            if (owner["stop"] is JsonObject stop)
+            {
+                FixRun(stop);
             }
 
             foreach (JsonObject repo in Items(owner["repos"]))
@@ -180,14 +222,29 @@ public static partial class ConfigPortability
                 Fix(repo, "folder");
             }
 
-            if (owner["sharedRepos"] is JsonArray shared)
+            FixAll(owner["sharedRepos"]);
+        }
+
+        static bool IsLocalName(string? name) => string.Equals(name, EnvironmentConfig.LocalName, StringComparison.OrdinalIgnoreCase);
+
+        static void FixRun(JsonObject run)
+        {
+            foreach (JsonObject part in new[] { run["compose"], run["command"] }.OfType<JsonObject>())
             {
-                for (int i = 0; i < shared.Count; i++)
+                Fix(part, "workingDirectory");
+                Fix(part, "envFile");
+                Fix(part, "program");
+                FixAll(part["files"]);
+            }
+        }
+
+        static void FixAll(JsonNode? list)
+        {
+            for (int i = 0; i < (list as JsonArray)?.Count; i++)
+            {
+                if (Text(list[i]) is { } path && path.Contains('\\') && !IsAbsolute(path))
                 {
-                    if (Text(shared[i]) is { } folder && folder.Contains('\\'))
-                    {
-                        shared[i] = folder.Replace('\\', '/');
-                    }
+                    list[i] = path.Replace('\\', '/');
                 }
             }
         }

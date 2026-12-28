@@ -55,14 +55,14 @@ public sealed class LocalProbe(IConfigStore configStore, IToolResolver tools, IE
             EServiceState.Starting => new StatusResult(EStatusState.Degraded, $"Starting. {service.Detail}".Trim()),
             EServiceState.Stopped when service.Container != null && dockerError != null => new StatusResult(EStatusState.Unknown, dockerError),
             EServiceState.Stopped when service.Container == null && service.Ports.Count == 0 =>
-                new StatusResult(EStatusState.NotConfigured, "Neither a container nor a port in the config, so nothing to look at."),
+                new StatusResult(EStatusState.NotConfigured, "Not started here. It has neither a container nor a port, so one started elsewhere cannot be seen."),
             EServiceState.Stopped => new StatusResult(EStatusState.Offline, service.Detail == null ? "Stopped." : $"Stopped ({service.Detail})."),
             _ when service.Detail?.Contains("(unhealthy)") == true => new StatusResult(EStatusState.Degraded, $"In Docker: {service.Detail}."),
             _ when closed.Count > 0 => new StatusResult(EStatusState.Degraded, $"Running, but nothing listens on port {string.Join(", ", closed)}."),
             _ => new StatusResult(EStatusState.Online, service.Origin switch
             {
                 EServiceOrigin.Docker => $"In Docker: {service.Detail}.",
-                EServiceOrigin.Source => "From source, by DCX Ops.",
+                EServiceOrigin.Process => "Run by DCX Ops.",
                 _ => "Started outside DCX Ops.",
             }),
         };

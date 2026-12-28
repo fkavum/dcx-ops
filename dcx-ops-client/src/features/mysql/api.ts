@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import { useRefreshJobs } from '../../api/hooks'
-import type { JobInfo } from '../../api/types'
+import type { EnvironmentKind, JobInfo } from '../../api/types'
 
 // Twins of Features/Mysql/MysqlContracts.cs and S3Status.
 
@@ -16,6 +16,7 @@ export interface TargetInfo {
   problem: string | null
   /** The group it is shown in. */
   environment: string
+  environmentKind: EnvironmentKind
   /** First folder of its dumps. */
   server: string
   /** The same as problem, for the viewer. */

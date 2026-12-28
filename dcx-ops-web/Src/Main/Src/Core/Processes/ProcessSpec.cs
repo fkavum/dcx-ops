@@ -22,7 +22,9 @@ public sealed record ProcessSpec(string Program, IReadOnlyList<string> Args)
     public string? StdinText { get; init; }
 
     /// <summary>The command as a person would type it; <see cref="Env"/> and <see cref="StdinText"/> are left out.</summary>
-    public string Display => string.Join(' ', Args.Prepend(Program).Select(Quote));
+    public string Display => DisplayArgs(Args.Prepend(Program));
+
+    public static string DisplayArgs(IEnumerable<string> args) => string.Join(' ', args.Select(Quote));
 
     private static string Quote(string arg)
     {

@@ -212,7 +212,7 @@ public sealed partial class SshKeyService(SshFolder folder, IConfigStore configS
             throw ApiException.BadRequest(problem);
         }
 
-        // Not File.Exists: on some file systems "Mini" and "mini" are one file, on others two.
+        // Not File.Exists: on some file systems "Lab" and "lab" are one file, on others two.
         if (!sameFile && Directory.GetFiles(home.Dir).Select(Path.GetFileName)
                 .Any(file => name!.Equals(file, StringComparison.OrdinalIgnoreCase) || $"{name}.pub".Equals(file, StringComparison.OrdinalIgnoreCase)))
         {

@@ -44,7 +44,7 @@ function AddKeyForm({ onClose }: { onClose: () => void }) {
           data-autofocus
           label="Name"
           description="Also the name of its files: letters, digits, _ and -"
-          placeholder="mac-mini"
+          placeholder="my-laptop"
           value={name}
           onChange={(event) => setName(event.currentTarget.value)}
           autoComplete="off"

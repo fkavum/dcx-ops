@@ -13,14 +13,16 @@ public sealed class TransferController(ExportService export, ImportService impor
     private const int MaxRequest = 50 * 1024 * 1024;
 
     [HttpGet("export")]
-    public async Task<ExportSummary> Summary() => ExportService.Summarize(await export.CreateAsync());
+    public async Task<ExportSummary> Summary(bool withoutSshKeys = false, bool withoutS3 = false) =>
+        ExportService.Summarize(await export.CreateAsync(withoutSshKeys, withoutS3));
 
     [HttpPost("export")]
     public Task<ExportResult> Export(ExportRequest request) => export.WriteAsync(request);
 
     /// <summary>The same file as text, to download, show or copy in the browser. A POST, so that no other web page can ask for it.</summary>
     [HttpPost("export/text")]
-    public async Task<ExportText> Text() => new((await export.CreateAsync()).ToJson());
+    public async Task<ExportText> Text(bool withoutSshKeys = false, bool withoutS3 = false) =>
+        new((await export.CreateAsync(withoutSshKeys, withoutS3)).ToJson());
 
     [HttpPost("import/preview")]
     [RequestSizeLimit(MaxRequest)]

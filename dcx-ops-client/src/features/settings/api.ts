@@ -33,7 +33,8 @@ export function useSetProjectsRoot() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (path: string) => api.put<PathReport>('/config/projects-root', { path }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['config'] }),
+    // Everything: every path starts there, also those of repositories, logs and scripts.
+    onSuccess: () => client.invalidateQueries(),
   })
 }
 

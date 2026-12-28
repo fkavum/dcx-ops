@@ -33,9 +33,9 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
     /// <param name="original">The target to change; null for a new one.</param>
     public void Save(string? original, TargetForm form)
     {
-        configStore.Update(text =>
+        configStore.Edit(files =>
         {
-            JsonArray targets = ConfigText.GetSection(text, Section) as JsonArray ?? [];
+            JsonArray targets = ConfigText.GetSection(files.Main, Section) as JsonArray ?? [];
             string name = (form.Name ?? "").Trim();
             if (name != original && Find(targets, name) != null)
             {
@@ -52,16 +52,17 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
             bool isDirect = target.Mode == EMysqlMode.Direct;
             ConfigText.Merge(stored, new Entry(target.Name, target.Environment, target.Server, target.Mode, target.Host, target.Container, isDirect ? target.Address : null, isDirect ? target.Port : null,
                 target.Database, target.User, target.Password, target.Protected));
-            text = ConfigText.SetSection(text, Section, targets);
-            return SetProjects(text, original, target.Name, (form.Projects ?? []).ToHashSet());
+            files.Main = ConfigText.SetSection(files.Main, Section, targets);
+            SetProjects(files, original, target.Name, (form.Projects ?? []).ToHashSet());
         });
     }
 
-    public void Remove(string name) => configStore.Update(text =>
+    public void Remove(string name) => configStore.Edit(files =>
     {
-        JsonArray targets = ConfigText.GetSection(text, Section) as JsonArray ?? [];
+        JsonArray targets = ConfigText.GetSection(files.Main, Section) as JsonArray ?? [];
         targets.Remove(Find(targets, name) ?? throw ApiException.NotFound($"There is no mysql target \"{name}\" in the config file."));
-        return SetProjects(ConfigText.SetSection(text, Section, targets), name, name, []);
+        files.Main = ConfigText.SetSection(files.Main, Section, targets);
+        SetProjects(files, name, name, []);
     });
 
     /// <summary>With the values of the form, which need not be saved. Reads only. The viewer and the dumps get to the server in different ways, so both are tried.</summary>
@@ -151,32 +152,18 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
     }
 
     /// <summary>The projects name their targets in "databases". That section is only written when something in it changes.</summary>
-    private static string SetProjects(string text, string? oldName, string newName, HashSet<string> ids)
+    private static void SetProjects(ConfigDocuments files, string? oldName, string newName, HashSet<string> ids) => files.ChangeProjects((id, text) =>
     {
-        if (ConfigText.GetSection(text, "projects") is not JsonArray projects)
+        bool isWanted = ids.Contains(id);
+        List<string> names = (ConfigText.GetSection(text, "databases") as JsonArray ?? []).Select(item => item!.GetValue<string>()).ToList();
+        List<string> changed = names.Select(name => name == oldName ? newName : name).Where(name => name != newName || isWanted).Distinct().ToList();
+        if (isWanted && !changed.Contains(newName))
         {
-            return text;
+            changed.Add(newName);
         }
 
-        string before = projects.ToJsonString();
-        foreach (JsonObject project in projects.OfType<JsonObject>())
-        {
-            bool isWanted = ids.Contains(project["id"]?.GetValue<string>() ?? "");
-            List<string> names = (project["databases"] as JsonArray ?? []).Select(item => item!.GetValue<string>()).ToList();
-            List<string> changed = names.Select(name => name == oldName ? newName : name).Where(name => name != newName || isWanted).Distinct().ToList();
-            if (isWanted && !changed.Contains(newName))
-            {
-                changed.Add(newName);
-            }
-
-            if (!changed.SequenceEqual(names))
-            {
-                project["databases"] = new JsonArray(changed.Select(name => (JsonNode)name).ToArray());
-            }
-        }
-
-        return projects.ToJsonString() == before ? text : ConfigText.SetSection(text, "projects", projects);
-    }
+        return changed.SequenceEqual(names) ? text : ConfigText.SetSection(text, "databases", new JsonArray(changed.Select(name => (JsonNode)name).ToArray()));
+    });
 
     private static JsonObject? Find(JsonArray targets, string name) => targets.OfType<JsonObject>().FirstOrDefault(target => target["name"]?.GetValue<string>() == name);
 }

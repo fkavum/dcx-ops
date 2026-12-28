@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
-import type { AppConfig, RunState, TailInfo } from '../../api/types'
+import type { AppConfig, RunState, TailInfo, ScriptConfig } from '../../api/types'
+import { findEnvironment } from '../../components/environments'
 
 // Twins of Features/RemoteSessions/SessionListParser.cs
 
@@ -35,6 +36,12 @@ export function hostOf(config: AppConfig, name: string | null): string {
   return !name || config.hosts.find((host) => host.name === name)?.kind === 'local' ? THIS_PC : name
 }
 
+/** Where a script runs: on the host it names, or on that of its environment. */
+export function scriptHostOf(config: AppConfig, project: string | null, script: ScriptConfig): string {
+  const environment = script.environment && findEnvironment(config, script.environment, project ? [project] : [])
+  return hostOf(config, environment ? environment.host : script.host)
+}
+
 /** The host is asked over ssh each time, so: often only while something runs there. */
 export function useSessions(host: string, enabled = true) {
   return useQuery({
@@ -54,6 +61,18 @@ export function useRefreshSessions() {
 
 export const followSession = (host: string, session: string, fromStart: boolean) =>
   api.post<TailInfo>('/remote-sessions/follow', { host, session, fromStart })
+
+export interface SessionInput {
+  text?: string
+  key?: 'enter' | 'ctrlC' | 'ctrlD'
+  /** Press Enter after the text. */
+  enter?: boolean
+  /** Refused (409) while the terminal would show it. */
+  hidden?: boolean
+}
+
+/** Types into the terminal of a run. Not a mutation: those remember what was sent. */
+export const sendInput = (host: string, session: string, input: SessionInput) => api.post<void>('/remote-sessions/input', { host, session, ...input })
 
 export function useStopSession(host: string) {
   const refresh = useRefreshSessions()

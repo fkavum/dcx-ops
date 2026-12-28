@@ -1,15 +1,20 @@
+using System.Globalization;
 using System.Text;
 using Main.Core.Common;
 using Main.Core.Config;
+using Main.Core.Processes;
 
 namespace Main.Features.Scripts;
 
-/// <summary>Turns the values of the run form into the arguments of the script.</summary>
+/// <summary>Turns the values of the run form into the arguments of the script, and its secrets into environment variables.</summary>
 public static class ScriptArguments
 {
+    /// <summary>More than any password or token, and little enough for the environment of every system.</summary>
+    private const int MaxSecretBytes = 10_000;
+
     /// <summary>
     /// <paramref name="values"/>: argument name to text; "true"/"false" for a flag. A name that is missing uses the default from
-    /// the config, an empty text passes nothing.
+    /// the config, an empty text passes nothing. Several values of one argument are on lines of their own.
     /// </summary>
     public static IReadOnlyList<string> Build(ScriptConfig script, IReadOnlyDictionary<string, string?> values)
     {
@@ -22,25 +27,76 @@ public static class ScriptArguments
         return script.Args.SelectMany(arg => BuildOne(arg, values)).ToList();
     }
 
+    /// <summary>Variable to value, for the secrets that were entered. <see cref="Build"/> checks them too, and passes nothing for one.</summary>
+    public static IReadOnlyDictionary<string, string> Secrets(ScriptConfig script, IReadOnlyDictionary<string, string?> values) => script.Args
+        .Where(arg => arg.Type == EScriptArgType.Secret)
+        .Select(arg => (arg.Variable, Value: CheckSecret(arg, values)))
+        .Where(item => item.Value.Length > 0)
+        .ToDictionary(item => item.Variable ?? throw ApiException.BadRequest($"{script.Name}: a secret has no variable."), item => item.Value);
+
+    /// <summary>Every argument by itself, for the page that defines them: what it passes with these values, and with an example.</summary>
+    public static IReadOnlyList<ArgumentPreview> Describe(ScriptConfig script, IReadOnlyDictionary<string, string?> values) => script.Args.Select(arg =>
+    {
+        if (arg.Type == EScriptArgType.Secret)
+        {
+            string set = $"{arg.Variable}={SecretMask.Mask}";
+            return new ArgumentPreview(arg.Name, values.GetValueOrDefault(arg.Name) is { Length: > 0 } ? set : "", set, Text(() => BuildOne(arg, values)).Problem);
+        }
+
+        string example = Text(() => BuildOne(arg, new Dictionary<string, string?> { [arg.Name] = ExampleOf(arg) })).Text;
+        (string text, string? problem) = Text(() => BuildOne(arg, values));
+        return new ArgumentPreview(arg.Name, text, example, problem);
+
+        static (string Text, string? Problem) Text(Func<IEnumerable<string>> build)
+        {
+            try
+            {
+                return (ProcessSpec.DisplayArgs(build().ToList()), null);
+            }
+            catch (ApiException e)
+            {
+                return ("", e.Message);
+            }
+        }
+    }).ToList();
+
+    private static string ExampleOf(ScriptArgConfig arg) => arg.Type switch
+    {
+        EScriptArgType.Flag => "true",
+        _ when !string.IsNullOrWhiteSpace(arg.Default) => arg.Default,
+        EScriptArgType.Choice => string.Join('\n', arg.Choices.Take(arg.Multiple ? 2 : 1)),
+        EScriptArgType.Number => string.Create(CultureInfo.InvariantCulture, $"{arg.Min ?? arg.Max ?? 5}"),
+        EScriptArgType.Extra => "one 'two words'",
+        _ => arg.Multiple ? "one\ntwo words" : "two words",
+    };
+
     private static IEnumerable<string> BuildOne(ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values)
     {
         if (arg.Type == EScriptArgType.Fixed)
         {
-            return [arg.Format];
+            return ArgumentFormat.Words(arg.Format);
+        }
+
+        if (arg.Type == EScriptArgType.Secret)
+        {
+            CheckSecret(arg, values);
+            return [];
         }
 
         string label = arg.Label ?? arg.Name;
         string value = (values.TryGetValue(arg.Name, out string? given) && given != null ? given : arg.Default ?? "").Trim();
-        if (value.Any(char.IsControl))
+        if (arg.Multiple)
         {
-            throw ApiException.BadRequest($"{label}: line breaks and control characters are not allowed.");
+            return BuildSeveral(arg, label, arg.SplitValues(value));
         }
+
+        CheckText(label, value);
 
         if (arg.Type == EScriptArgType.Flag)
         {
             return value switch
             {
-                "true" => [arg.Format],
+                "true" => ArgumentFormat.Words(arg.Format),
                 "false" or "" => [],
                 _ => throw ApiException.BadRequest($"{label}: must be true or false."),
             };
@@ -51,61 +107,63 @@ public static class ScriptArguments
             return arg.Required ? throw ApiException.BadRequest($"{label} is required.") : [];
         }
 
+        CheckValue(arg, label, value);
+        IReadOnlyList<string> words = arg.Type == EScriptArgType.Extra ? ArgumentFormat.Split(value, label) : [value];
+        return words.SelectMany(word => Fill(arg, word));
+    }
+
+    /// <summary>The value exactly as it was entered, "" for none. No message holds it.</summary>
+    private static string CheckSecret(ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values)
+    {
+        string label = arg.Label ?? arg.Name;
+        string value = values.GetValueOrDefault(arg.Name) ?? "";
+        CheckText(label, value);
+        if (value.Length == 0 && arg.Required)
+        {
+            throw ApiException.BadRequest($"{label} is required.");
+        }
+
+        return Encoding.UTF8.GetByteCount(value) <= MaxSecretBytes ? value : throw ApiException.BadRequest($"{label}: at most {MaxSecretBytes} characters.");
+    }
+
+    /// <summary>One argument with all values, or the argument again for each.</summary>
+    private static IEnumerable<string> BuildSeveral(ScriptArgConfig arg, string label, IReadOnlyList<string> values)
+    {
+        foreach (string value in values)
+        {
+            CheckText(label, value);
+            CheckValue(arg, label, value);
+        }
+
+        if (values.Count == 0)
+        {
+            return arg.Required ? throw ApiException.BadRequest($"{label} is required.") : [];
+        }
+
+        return string.IsNullOrEmpty(arg.Separator) ? values.SelectMany(value => Fill(arg, value)) : Fill(arg, string.Join(arg.Separator, values));
+    }
+
+    private static IEnumerable<string> Fill(ScriptArgConfig arg, string value) =>
+        ArgumentFormat.Words(arg.Format).Select(word => word.Replace(ScriptArgConfig.ValueToken, value));
+
+    private static void CheckText(string label, string value)
+    {
+        if (value.Any(char.IsControl))
+        {
+            throw ApiException.BadRequest($"{label}: line breaks and control characters are not allowed.");
+        }
+    }
+
+    private static void CheckValue(ScriptArgConfig arg, string label, string value)
+    {
         if (arg.Type == EScriptArgType.Choice && !arg.Choices.Contains(value))
         {
             throw ApiException.BadRequest($"{label}: \"{value}\" is not one of {string.Join(", ", arg.Choices)}.");
         }
 
-        IReadOnlyList<string> words = arg.Type == EScriptArgType.Extra ? SplitWords(value, label) : [value];
-        return words.Select(word => arg.Format.Replace("{value}", word));
-    }
-
-    /// <summary>Splits like a shell does, with '…', "…" and \ but without expanding anything.</summary>
-    public static IReadOnlyList<string> SplitWords(string text, string label = "Arguments")
-    {
-        List<string> words = [];
-        StringBuilder? word = null;
-        char quote = '\0';
-        for (int i = 0; i < text.Length; i++)
+        if (arg.Type == EScriptArgType.Number && ProjectValidator.FindNumberProblem(arg, value) is { } problem)
         {
-            char c = text[i];
-            if (c == quote)
-            {
-                quote = '\0';
-            }
-            else if (c == '\\' && quote != '\'' && i + 1 < text.Length && (quote == '\0' || text[i + 1] is '"' or '\\'))
-            {
-                (word ??= new StringBuilder()).Append(text[++i]);
-            }
-            else if (quote == '\0' && (c is '\'' or '"'))
-            {
-                quote = c;
-                word ??= new StringBuilder(); // '' is a word too
-            }
-            else if (quote == '\0' && char.IsWhiteSpace(c))
-            {
-                if (word != null)
-                {
-                    words.Add(word.ToString());
-                    word = null;
-                }
-            }
-            else
-            {
-                (word ??= new StringBuilder()).Append(c);
-            }
+            throw ApiException.BadRequest($"{label}: {problem}.");
         }
-
-        if (quote != '\0')
-        {
-            throw ApiException.BadRequest($"{label}: a {quote} is not closed.");
-        }
-
-        if (word != null)
-        {
-            words.Add(word.ToString());
-        }
-
-        return words;
     }
 }

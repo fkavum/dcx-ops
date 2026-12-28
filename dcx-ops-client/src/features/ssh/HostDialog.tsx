@@ -9,18 +9,20 @@ interface HostDialogProps {
   /** Missing: a new one. */
   host?: HostConfig
   keys: SshKeyInfo[]
+  /** For a form that wants to go on with it. */
+  onSaved?: (name: string) => void
   onClose: () => void
 }
 
-export function HostDialog({ opened, host, keys, onClose }: HostDialogProps) {
+export function HostDialog({ opened, host, keys, onSaved, onClose }: HostDialogProps) {
   return (
     <Modal opened={opened} onClose={onClose} title={host ? `Edit ${host.name}` : 'Add a host'} size="lg" centered>
-      <Form host={host} keys={keys} onClose={onClose} />
+      <Form host={host} keys={keys} onSaved={onSaved} onClose={onClose} />
     </Modal>
   )
 }
 
-function Form({ host, keys, onClose }: Omit<HostDialogProps, 'opened'>) {
+function Form({ host, keys, onSaved, onClose }: Omit<HostDialogProps, 'opened'>) {
   const { saveHost } = useSshChanges()
   const [port, setPort] = useState(String(host?.port ?? 22))
   const [form, setForm] = useState<Omit<HostForm, 'port'>>({
@@ -48,7 +50,16 @@ function Form({ host, keys, onClose }: Omit<HostDialogProps, 'opened'>) {
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        saveHost.mutate({ original: host?.name, form: { ...form, port: Number(port) || -1 } }, { onSuccess: onClose })
+        event.stopPropagation() // it may have been opened from another form
+        saveHost.mutate(
+          { original: host?.name, form: { ...form, port: Number(port) || -1 } },
+          {
+            onSuccess: () => {
+              onSaved?.(form.name.trim())
+              onClose()
+            },
+          },
+        )
       }}
     >
       <Stack gap="sm">

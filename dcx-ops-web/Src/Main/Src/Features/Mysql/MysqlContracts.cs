@@ -11,6 +11,8 @@ public sealed record TargetInfo(
     /// <summary>The group it is shown in: "local", "dev", "prod", …</summary>
     public string Environment { get; init; } = "";
 
+    public EEnvironmentKind EnvironmentKind { get; init; }
+
     /// <summary>First folder of its dumps.</summary>
     public string Server { get; init; } = "";
 

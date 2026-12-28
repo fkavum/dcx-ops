@@ -291,7 +291,7 @@ public sealed class SshAliasTests : IDisposable
     [InlineData("alias sshfs=x", false)]
     [InlineData("alias my-sshf=x", false)]
     [InlineData("function sshf-old { :; }", false)]
-    [InlineData("sshf mini", false)]
+    [InlineData("sshf lab", false)]
     public async Task ANameInUse_IsReported(string line, bool inUse)
     {
         await File.WriteAllTextAsync(Rc, $"x=1\n{line}\n");
@@ -476,9 +476,9 @@ public sealed class SshAliasTests : IDisposable
         _reader.Pc = _reader.Pc with { HasBash = true };
         await SetAsync("sshf", false, program == "zsh" ? EAliasShell.Zsh : EAliasShell.Bash);
 
-        var spec = new ProcessSpec(path, "-i") { StdinText = "sshf -t mini 'a  b' \"it's\" '$x' ''\n", Env = new Dictionary<string, string?> { ["HOME"] = Home, ["ZDOTDIR"] = null, ["PATH"] = $"{bin}:/usr/bin:/bin" } };
+        var spec = new ProcessSpec(path, "-i") { StdinText = "sshf -t lab 'a  b' \"it's\" '$x' ''\n", Env = new Dictionary<string, string?> { ["HOME"] = Home, ["ZDOTDIR"] = null, ["PATH"] = $"{bin}:/usr/bin:/bin" } };
         CapturedResult result = await _app.Runner.CaptureAsync(spec, TimeSpan.FromSeconds(20));
-        Assert.Contains($"<-F>\n<{Path.Combine(_app.PathOf("it's $HOME `x` ssh"), "config")}>\n<-t>\n<mini>\n<a  b>\n<it's>\n<$x>\n<>\n", result.StdOut);
+        Assert.Contains($"<-F>\n<{Path.Combine(_app.PathOf("it's $HOME `x` ssh"), "config")}>\n<-t>\n<lab>\n<a  b>\n<it's>\n<$x>\n<>\n", result.StdOut);
     }
 
     // ---- over HTTP

@@ -79,13 +79,13 @@ public sealed class ConfigEditTests : IDisposable
         const string json = """{ "hosts": [ { "name": "a" } ] }""";
         _app.WriteConfig(json);
 
-        Assert.Equal(400, Assert.Throws<ApiException>(() => _app.Config.Update(_ => "{ nope")).Status);
-        Assert.Equal(400, Assert.Throws<ApiException>(() => _app.Config.Update(_ => """{ "hosts": [ { "name": "" } ] }""")).Status);
-        Assert.Throws<ApiException>(() => _app.Config.Update(_ => "{}", _ => throw ApiException.BadRequest("no")));
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _app.Store.Update(_ => "{ nope")).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _app.Store.Update(_ => """{ "hosts": [ { "name": "" } ] }""")).Status);
+        Assert.Throws<ApiException>(() => _app.Store.Update(_ => "{}", _ => throw ApiException.BadRequest("no")));
         Assert.Equal(json, Text);
 
         _app.WriteConfig("{ broken by hand");
-        Assert.Equal(409, Assert.Throws<ApiException>(() => _app.Config.Update(_ => "{}")).Status);
+        Assert.Equal(409, Assert.Throws<ApiException>(() => _app.Store.Update(_ => "{}")).Status);
         Assert.Equal("{ broken by hand", Text);
         Assert.False(Directory.Exists(_app.PathOf("backups")));
     }
@@ -101,7 +101,7 @@ public sealed class ConfigEditTests : IDisposable
         string real = Path.Combine(Directory.CreateDirectory(_app.PathOf("elsewhere")).FullName, "real.json");
         File.WriteAllText(real, "{}");
         File.CreateSymbolicLink(_app.Paths.ConfigFile, real);
-        _app.Config.Update(text => ConfigText.SetSection(text, "projectsRoot", "/x"));
+        _app.Store.Update(text => ConfigText.SetSection(text, "projectsRoot", "/x"));
 
         Assert.NotNull(new FileInfo(_app.Paths.ConfigFile).LinkTarget);
         Assert.Contains("/x", File.ReadAllText(real));

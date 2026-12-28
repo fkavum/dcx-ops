@@ -193,11 +193,11 @@ public sealed class SshTests : IDisposable
     [Fact]
     public async Task Keys_AreCreatedPrivate_WithNamesOfTheirOwn()
     {
-        await _keys.GenerateAsync("mini");
+        await _keys.GenerateAsync("lab");
         await _keys.GenerateAsync("servers");
         SshStatus status = _setup.GetStatus();
 
-        Assert.Equal(["mini", "servers"], status.Keys.Select(key => key.Name));
+        Assert.Equal(["lab", "servers"], status.Keys.Select(key => key.Name));
         Assert.Equal([true, false], status.Keys.Select(key => key.IsDefault)); // the first one stays it
         Assert.Equal(["box", "prod", "github"], status.Keys[0].UsedBy);
         Assert.StartsWith("ssh-ed25519 ", status.Keys[0].PublicKey);
@@ -205,10 +205,10 @@ public sealed class SshTests : IDisposable
         Assert.True(status.ConfigUpToDate);
         Assert.Empty(status.Exposed);
         AssertMode(Dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        AssertMode(Home.KeyFile("mini"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        AssertMode(Home.KeyFile("lab"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
         AssertMode(Home.ConfigFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
-        CapturedResult shown = await _app.Runner.CaptureAsync(new ProcessSpec("ssh-keygen", "-l", "-f", Home.PublicKeyFile("mini")), TimeSpan.FromSeconds(10));
+        CapturedResult shown = await _app.Runner.CaptureAsync(new ProcessSpec("ssh-keygen", "-l", "-f", Home.PublicKeyFile("lab")), TimeSpan.FromSeconds(10));
         Assert.Contains(status.Keys[0].Fingerprint, shown.StdOut);
     }
 
@@ -220,12 +220,12 @@ public sealed class SshTests : IDisposable
     [InlineData("Config", 400)]
     [InlineData("known_hosts", 400)]
     [InlineData("NUL", 400)]
-    [InlineData("MINI", 409)]
+    [InlineData("LAB", 409)]
     public async Task KeyNames_ThatCannotBeUsed_AreRefused(string name, int status)
     {
-        await _keys.GenerateAsync("mini");
+        await _keys.GenerateAsync("lab");
         Assert.Equal(status, (await Assert.ThrowsAsync<ApiException>(() => _keys.GenerateAsync(name))).Status);
-        Assert.Equal(["mini"], Home.KeyNames());
+        Assert.Equal(["lab"], Home.KeyNames());
     }
 
     /// <summary>The folder as the version with a single key left it.</summary>
@@ -253,17 +253,17 @@ public sealed class SshTests : IDisposable
         await _hosts.SaveAsync("box", Form("box") with { SshAlias = "build-box", Address = "box.example.com", Port = 2222, User = "me", Key = "two" });
         string fingerprint = _setup.GetStatus().Keys[1].Fingerprint;
 
-        await _keys.RenameAsync("two", "mini");
+        await _keys.RenameAsync("two", "lab");
         await _keys.RenameAsync("one", "servers");
         SshStatus status = _setup.GetStatus();
 
-        Assert.Equal(["mini", "servers"], status.Keys.Select(key => key.Name));
+        Assert.Equal(["lab", "servers"], status.Keys.Select(key => key.Name));
         Assert.Equal(fingerprint, status.Keys[0].Fingerprint);
         Assert.Equal(["box"], status.Keys[0].UsedBy);
         Assert.True(status.Keys[1].IsDefault);
         Assert.True(status.ConfigUpToDate);
-        Assert.Contains($"IdentityFile \"{Home.KeyFile("mini")}\"", File.ReadAllText(Home.ConfigFile));
-        Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => _keys.RenameAsync("mini", "servers"))).Status);
+        Assert.Contains($"IdentityFile \"{Home.KeyFile("lab")}\"", File.ReadAllText(Home.ConfigFile));
+        Assert.Equal(409, (await Assert.ThrowsAsync<ApiException>(() => _keys.RenameAsync("lab", "servers"))).Status);
     }
 
     [Fact]
@@ -284,21 +284,21 @@ public sealed class SshTests : IDisposable
     [Fact]
     public async Task Export_CopiesTheExactFiles_AndAsksBeforeOverwriting()
     {
-        await _keys.GenerateAsync("mini");
+        await _keys.GenerateAsync("lab");
         string target = Directory.CreateDirectory(_app.PathOf("usb stick")).FullName;
 
-        Assert.Equal([Path.Combine(target, "mini.pub")], _keys.Export("mini", new ExportKeyRequest(target, false, false)).Files);
-        Assert.False(File.Exists(Path.Combine(target, "mini")));
-        Assert.Equal(409, Assert.Throws<ApiException>(() => _keys.Export("mini", new ExportKeyRequest(target, true, false))).Status);
-        Assert.False(File.Exists(Path.Combine(target, "mini")));
+        Assert.Equal([Path.Combine(target, "lab.pub")], _keys.Export("lab", new ExportKeyRequest(target, false, false)).Files);
+        Assert.False(File.Exists(Path.Combine(target, "lab")));
+        Assert.Equal(409, Assert.Throws<ApiException>(() => _keys.Export("lab", new ExportKeyRequest(target, true, false))).Status);
+        Assert.False(File.Exists(Path.Combine(target, "lab")));
 
-        _keys.Export("mini", new ExportKeyRequest(target, true, true));
-        Assert.Equal(File.ReadAllBytes(Home.KeyFile("mini")), File.ReadAllBytes(Path.Combine(target, "mini")));
-        Assert.Equal(File.ReadAllBytes(Home.PublicKeyFile("mini")), File.ReadAllBytes(Path.Combine(target, "mini.pub")));
-        AssertMode(Path.Combine(target, "mini"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        _keys.Export("lab", new ExportKeyRequest(target, true, true));
+        Assert.Equal(File.ReadAllBytes(Home.KeyFile("lab")), File.ReadAllBytes(Path.Combine(target, "lab")));
+        Assert.Equal(File.ReadAllBytes(Home.PublicKeyFile("lab")), File.ReadAllBytes(Path.Combine(target, "lab.pub")));
+        AssertMode(Path.Combine(target, "lab"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
-        Assert.Equal(400, Assert.Throws<ApiException>(() => _keys.Export("mini", new ExportKeyRequest(_app.PathOf("nope"), true, false))).Status);
-        Assert.Equal(400, Assert.Throws<ApiException>(() => _keys.Export("mini", new ExportKeyRequest(Dir, true, true))).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _keys.Export("lab", new ExportKeyRequest(_app.PathOf("nope"), true, false))).Status);
+        Assert.Equal(400, Assert.Throws<ApiException>(() => _keys.Export("lab", new ExportKeyRequest(Dir, true, true))).Status);
     }
 
     [Fact]
@@ -309,24 +309,25 @@ public sealed class SshTests : IDisposable
               // my hosts
               "ssh": { "dir": "{{Dir}}" },
               "hosts": [ { "name": "local", "kind": "local" }, { "name": "box", "address": "a.example.com", "user": "me", "later": 1 } ],
-              "projects": [ { "id": "p", /* keep */ "scripts": [ { "id": "s", "host": "box", "path": "/x.sh" } ] } ]
+              "projects": [ /* keep */ { "id": "p" } ]
             }
             """);
+        _app.WriteProject("p", """{ "id": "p", /* mine */ "scripts": [ { "id": "s", "host": "box", "path": "/x.sh", "env": { "host": "box" } } ] }""");
         await _hosts.SaveAsync(null, Form("new") with { Address = "n.example.com", User = "root", ProjectsRoot = "~/projects" });
         Assert.Contains("HostName n.example.com", File.ReadAllText(Home.ConfigFile));
 
-        await _hosts.SaveAsync("box", Form("mini") with { Address = "b.example.com", User = "me" });
+        await _hosts.SaveAsync("box", Form("lab") with { Address = "b.example.com", User = "me" });
         string text = File.ReadAllText(_app.Paths.ConfigFile);
         Assert.Contains("// my hosts", text);
         Assert.Contains("/* keep */", text);
         Assert.Contains("\"later\": 1", text);
-        Assert.Equal("mini", _app.Config.Current.Config.Projects[0].Scripts[0].Host);
-        Assert.Contains("Host mini\n    HostName b.example.com", File.ReadAllText(Home.ConfigFile));
+        Assert.Equal("""{ "id": "p", /* mine */ "scripts": [ { "id": "s", "host": "lab", "path": "/x.sh", "env": { "host": "box" } } ] }""", File.ReadAllText(_app.ProjectPath("p")));
+        Assert.Contains("Host lab\n    HostName b.example.com", File.ReadAllText(Home.ConfigFile));
 
-        ApiException used = await Assert.ThrowsAsync<ApiException>(() => _hosts.RemoveAsync("mini"));
+        ApiException used = await Assert.ThrowsAsync<ApiException>(() => _hosts.RemoveAsync("lab"));
         Assert.Contains("projects/p/scripts/s", used.Message);
         await _hosts.RemoveAsync("new");
-        Assert.Equal(["local", "mini"], _app.Config.Current.Config.Hosts.Select(host => host.Name));
+        Assert.Equal(["local", "lab"], _app.Config.Current.Config.Hosts.Select(host => host.Name));
         Assert.DoesNotContain("n.example.com", File.ReadAllText(Home.ConfigFile));
     }
 
@@ -374,9 +375,9 @@ public sealed class SshTests : IDisposable
             return;
         }
 
-        await _keys.GenerateAsync("mini");
-        File.SetUnixFileMode(Home.KeyFile("mini"), UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
-        Assert.Equal([Home.KeyFile("mini")], _setup.GetStatus().Exposed);
+        await _keys.GenerateAsync("lab");
+        File.SetUnixFileMode(Home.KeyFile("lab"), UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        Assert.Equal([Home.KeyFile("lab")], _setup.GetStatus().Exposed);
 
         await _folder.WriteConfigAsync();
         Assert.Empty(_setup.GetStatus().Exposed);

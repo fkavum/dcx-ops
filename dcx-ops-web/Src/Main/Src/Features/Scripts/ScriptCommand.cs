@@ -10,8 +10,14 @@ namespace Main.Features.Scripts;
 /// <param name="WorkingDirectory">On a remote host it may start with "~/", which is that host's home folder.</param>
 public sealed record ScriptCommand(string WorkingDirectory, string Program, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string> Env)
 {
-    /// <summary>For people: what they would type.</summary>
-    public string Display => new ProcessSpec(Program, Args).Display;
+    /// <summary>
+    /// Environment variables that were entered for this run, by name. Apart from <see cref="Env"/>, because they must not be written to a
+    /// file, not even for a moment, and not reach any program but the script.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Secrets { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>For people: what they would type. Of a secret it says that it is set.</summary>
+    public string Display => string.Concat(Secrets.Keys.Select(name => $"{name}={SecretMask.Mask} ")) + new ProcessSpec(Program, Args).Display;
 
     /// <summary>For bash on the host: every value is a literal, only a leading "~/" of a path is expanded.</summary>
     public string ShellText => string.Join(' ', Args.Skip(1).Select(Shell.Quote).Prepend(Shell.QuotePath(Args[0])).Prepend(Program));
@@ -19,7 +25,7 @@ public sealed record ScriptCommand(string WorkingDirectory, string Program, IRea
     public ProcessSpec ToProcess() => new(Program, Args)
     {
         WorkingDirectory = WorkingDirectory,
-        Env = Env.ToDictionary(pair => pair.Key, pair => (string?)pair.Value),
+        Env = Env.Concat(Secrets).ToDictionary(pair => pair.Key, pair => (string?)pair.Value),
     };
 
     /// <summary>For a script on this PC that runs as a normal job.</summary>

@@ -1,59 +1,57 @@
-import { Button, Group, Modal, SegmentedControl, Stack, Text } from '@mantine/core'
+import { Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import type { ProjectConfig } from '../../api/types'
+import type { ProjectConfig, StartModeConfig } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
-import { useStart, type StartMode } from './api'
+import { maskSecrets } from '../scripts/api'
+import { useStart } from './api'
 import { ArgFields } from './ArgFields'
-import { argsOf, runScript } from './scripts'
+import { CommandPreview } from './edit/CommandPreview'
+import { argsOf, inSentence, runScript } from './scripts'
 
 interface StartDialogProps {
   project: ProjectConfig
-  opened: boolean
+  /** Null: closed. */
+  mode: StartModeConfig | null
   onClose: () => void
 }
 
-/** Start with options, in the app or in terminal windows. */
-export function StartDialog({ project, opened, onClose }: StartDialogProps) {
+/** Starting the whole project: shows what will run, asks for its options, and only then starts. */
+export function StartDialog({ project, mode, onClose }: StartDialogProps) {
   return (
-    <Modal opened={opened} onClose={onClose} title={`Start ${project.name}`} centered>
-      <Body project={project} onClose={onClose} />
+    <Modal opened={mode !== null} onClose={onClose} title={mode ? `Start ${project.name} ${inSentence(mode.name)}?` : ''} size="lg" centered>
+      {mode && <Body key={mode.id} project={project} mode={mode} onClose={onClose} />}
     </Modal>
   )
 }
 
-function Body({ project, onClose }: Omit<StartDialogProps, 'opened'>) {
-  const modes = (['docker', 'manual'] as const).filter((mode) => runScript(project, mode))
-  const [mode, setMode] = useState<StartMode>(modes[0])
+function Body({ project, mode, onClose }: { project: ProjectConfig; mode: StartModeConfig; onClose: () => void }) {
   const [values, setValues] = useState<Record<string, string>>({})
   const start = useStart(project.id)
-  const args = argsOf(runScript(project, mode))
-
-  const run = (ownTerminal: boolean) => {
-    // The other mode's script has other args.
-    const own = Object.fromEntries(Object.entries(values).filter(([name]) => args.some((arg) => arg.name === name)))
-    start.mutate({ mode, args: own, ownTerminal }, { onSuccess: onClose })
-  }
+  const args = argsOf(runScript(project, mode), mode.start?.omitArgs)
+  const run = (ownTerminal: boolean) => start.mutate({ mode: mode.id, args: values, ownTerminal }, { onSuccess: onClose })
 
   return (
     <Stack gap="sm">
-      <SegmentedControl
-        size="xs"
-        value={mode}
-        onChange={(value) => setMode(value as StartMode)}
-        data={modes.map((value) => ({ value, label: value === 'docker' ? 'In Docker' : 'From source' }))}
-      />
       <ArgFields args={args} values={values} onChange={setValues} />
-      <Text c="dimmed" fz="xs">
-        "In my terminal" opens the windows the script opens when you run it yourself. Use it when you need the keyboard, e.g. for
-        Flutter hot reload. Those services are not jobs of this app.
-      </Text>
+      <CommandPreview project={project.id} title={mode.start ? 'This runs' : 'This runs, one after the other'} request={{ mode: mode.id, args: maskSecrets(args, values) }} />
+      {mode.start?.ownTerminal && (
+        <Text c="dimmed" fz="xs">
+          "In my terminal" opens the windows the script opens when you run it yourself. Use it when you need the keyboard, e.g. for a hot
+          reload. Those services are not jobs of this app.
+        </Text>
+      )}
       <ErrorNote error={start.error} />
       <Group justify="flex-end" gap="xs">
-        <Button variant="default" loading={start.isPending} onClick={() => run(true)}>
-          In my terminal
+        <Button variant="default" onClick={onClose}>
+          Cancel
         </Button>
-        <Button loading={start.isPending} onClick={() => run(false)}>
-          Start here
+        {mode.start?.ownTerminal && (
+          <Button variant="default" loading={start.isPending} onClick={() => run(true)}>
+            In my terminal
+          </Button>
+        )}
+        <Button data-autofocus loading={start.isPending} onClick={() => run(false)}>
+          Start
         </Button>
       </Group>
     </Stack>

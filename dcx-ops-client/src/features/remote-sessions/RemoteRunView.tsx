@@ -7,6 +7,7 @@ import { formatTime } from '../../components/format'
 import { StateBadge } from '../../components/StateBadge'
 import { TerminalPane } from '../../components/TerminalPane'
 import { CopyAttachCommand } from './CopyAttachCommand'
+import { InputBar } from './InputBar'
 import { StopSessionDialog } from './StopSessionDialog'
 import { followSession, hostLabel, useRefreshSessions, useSessions } from './api'
 
@@ -18,6 +19,7 @@ export function RemoteRunView({ host, session }: { host: string; session: string
   const [tailId, setTailId] = useState<string>()
   const [error, setError] = useState<Error>()
   const [stopping, setStopping] = useState(false)
+  const [question, setQuestion] = useState<string | null>(null)
   const run = list.data?.sessions.find(({ name }) => name === session)
 
   useEffect(() => {
@@ -79,6 +81,8 @@ export function RemoteRunView({ host, session }: { host: string; session: string
           streamId={tailId}
           title="Log"
           onEnd={() => refresh(host)}
+          onQuestion={setQuestion}
+          footer={run && !isFinished(run.state) && <InputBar host={host} session={session} question={question} />}
           actions={
             <>
               <Button variant="subtle" color="gray" size="compact-xs" onClick={() => again(true)}>

@@ -55,7 +55,7 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
             <Text fz="sm" c="dimmed">
               {nameOf(dump)}
             </Text>
-            {dump.origin.environment && <EnvironmentTag name={dump.origin.environment} />}
+            {dump.origin.environment && <EnvironmentTag name={dump.origin.environment} projects={targets.find(({ name }) => name === dump.origin.target)?.projects} />}
             {targets.some(({ name, browseProblem }) => name === dump.origin.target && !browseProblem) && (isBlocked(stateOfTarget(dump.origin.target), 'browse') ? (
               <Text c="dimmed" fz="xs" title={stateOfTarget(dump.origin.target)?.result?.message}>
                 {dump.origin.target} {stateLabels[stateOf(stateOfTarget(dump.origin.target)!)]}

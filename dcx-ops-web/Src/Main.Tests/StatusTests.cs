@@ -260,6 +260,25 @@ public sealed class StatusTests : IDisposable
         Assert.False(Directory.Exists(sshDir)); // a check writes nothing
     }
 
+    /// <summary>As after an import without keys: the ssh config is there, the key is not.</summary>
+    [Fact]
+    public async Task SshHost_WhoseKeyIsMissing_SaysSo_AlsoForAGitServer()
+    {
+        using var server = new FakeServer(answer: null);
+        _app.WriteConfig($$"""
+            { "ssh": { "dir": "{{_app.FakeSshDir()}}" }, "hosts": [
+              { "name": "box", "address": "127.0.0.1", "port": {{server.Port}}, "user": "me", "key": "gone" },
+              { "name": "git", "kind": "git", "address": "127.0.0.1", "port": {{server.Port}}, "user": "git", "key": "gone" } ] }
+            """);
+        var probe = new SshProbe(_app.Config, new SshCommandBuilder(_app.Config), _app.Runner);
+        foreach (HostConfig host in _app.Config.Current.Config.Hosts)
+        {
+            StatusResult result = await probe.CheckAsync(host, default);
+            Assert.Equal((EStatusState.Degraded, EProblem.SshNotSetUp), (result.State, result.Problem));
+            Assert.Contains("its key \"gone\" does not exist", result.Message);
+        }
+    }
+
     [Fact]
     public void Ssh_GivesUpSooner() =>
         Assert.Equal(["-o", "ConnectTimeout=4", "-F", "x"], SshFailure.Quick(new ProcessSpec("ssh", "-F", "x")).Args);
@@ -449,7 +468,7 @@ public sealed class StatusTests : IDisposable
             """);
         List<StatusItem> items = NewCatalog().GetChecks().SelectMany(check => check.Items).ToList();
 
-        Assert.Equal(["endpoint/a/prod/api", "endpoint/a/dev/api", "host/logs", "host/data", "mysql/a-db", "s3", "service/a/web"], Of("a"));
+        Assert.Equal(["endpoint/a/dev/api", "endpoint/a/prod/api", "host/logs", "host/data", "mysql/a-db", "s3", "service/a/web"], Of("a"));
         Assert.Equal(["host/scripts", "mysql/b-db", "s3"], Of("b"));
         Assert.Equal(["service/c/web"], Of("c"));
 
@@ -466,7 +485,7 @@ public sealed class StatusTests : IDisposable
             _app.Config,
             hosts,
             new MysqlProbe(_app.Config, hosts, commands, inspector, new MysqlSessions(_app.Config, ssh, _app.Runner), _app.Runner),
-            new LocalProbe(_app.Config, _app.Tools, KnownTools.All, _app.Runner, new ServiceManager(_app.Config, _app.Jobs, _app.Runner, _app.Tools)));
+            new LocalProbe(_app.Config, _app.Tools, KnownTools.All, _app.Runner, _app.NewServiceManager()));
     }
 
     private static StatusCheck Check(string id, Func<Task<StatusResult>> run) => StatusCheck.For(new StatusItem(id, EStatusGroup.Endpoint, id, id), _ => run());

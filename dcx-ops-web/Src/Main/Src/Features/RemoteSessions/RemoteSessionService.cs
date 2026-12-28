@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Main.Core.Common;
@@ -18,6 +20,11 @@ public sealed partial class RemoteSessionService(
 
     /// <summary>What a pane shows of a long log at first.</summary>
     private const long TailBytes = 256 * 1024;
+
+    /// <summary>A terminal of macOS takes 1024 bytes in a line.</summary>
+    private const int MaxInputBytes = 1000;
+
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _inputs = new();
 
     [GeneratedRegex("[^a-z0-9]+")]
     private static partial Regex NotInNamePattern();
@@ -64,6 +71,47 @@ public sealed partial class RemoteSessionService(
         await AskAsync(host, SessionScripts.Stop(session), TimeSpan.FromSeconds(30), CancellationToken.None);
     }
 
+    /// <summary>Types into the terminal of a run. What is sent is kept nowhere, and is in no message.</summary>
+    public async Task SendInputAsync(SessionInputRequest request)
+    {
+        RequireUnix(request.Host);
+        CheckName(request.Session);
+        byte[] keys = request.Key switch
+        {
+            ESessionKey.Enter => "\r"u8.ToArray(),
+            ESessionKey.CtrlC => [3],
+            ESessionKey.CtrlD => [4],
+            _ => Encoding.UTF8.GetBytes(CheckInput(request.Text ?? "") + (request.Enter ? "\r" : "")),
+        };
+        if (keys.Length == 0)
+        {
+            throw ApiException.BadRequest("There is nothing to send.");
+        }
+
+        // One after the other, as screen keeps the keys in one place.
+        SemaphoreSlim queue = _inputs.GetOrAdd($"{request.Host}/{request.Session}", _ => new SemaphoreSlim(1, 1));
+        await queue.WaitAsync();
+        try
+        {
+            string script = SessionScripts.Input(request.Session, keys, request.Hidden && request.Key == null);
+            await AskAsync(request.Host, script, TimeSpan.FromSeconds(30), CancellationToken.None);
+        }
+        finally
+        {
+            queue.Release();
+        }
+    }
+
+    private static string CheckInput(string text)
+    {
+        if (text.Any(c => char.IsControl(c) && c != '\t'))
+        {
+            throw ApiException.BadRequest("Only one line of text can be sent, without control characters.");
+        }
+
+        return Encoding.UTF8.GetByteCount(text) <= MaxInputBytes ? text : throw ApiException.BadRequest($"At most {MaxInputBytes} characters: a terminal takes no longer line.");
+    }
+
     /// <summary>Deletes the logs of runs that have ended.</summary>
     public async Task RemoveAsync(string? host, IReadOnlyList<string> sessions)
     {
@@ -99,6 +147,11 @@ public sealed partial class RemoteSessionService(
         if (result.Succeeded)
         {
             return result.StdOut;
+        }
+
+        if (result.ExitCode == SessionScripts.WouldBeShown)
+        {
+            throw ApiException.Conflict(result.StdErr.Trim());
         }
 
         string reason = result.TimedOut ? $"no answer within {timeout.TotalSeconds:0} seconds" : result.StdErr.Trim();

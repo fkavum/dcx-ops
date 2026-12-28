@@ -1,8 +1,11 @@
+using Main.Core.Common;
+
 namespace Main.Core.Config;
 
 /// <summary>
-/// The whole of config/local.config.json. Every field is documented in config/example.config.json; a new field goes to
-/// both, and to dcx-ops-client/src/api/types.ts. Values marked [Secret] never leave the backend unmasked.
+/// Everything the app knows: config/local.config.json, which belongs to this PC, with the projects of their own files filled in
+/// (see <see cref="ConfigDocuments"/>). The fields are documented in config/example.config.json and config/example.project.json; a new one
+/// goes there and to dcx-ops-client/src/api/types.ts. Values marked [Secret] never leave the backend unmasked.
 /// </summary>
 public sealed class AppConfig
 {
@@ -13,7 +16,10 @@ public sealed class AppConfig
     public string ProjectsRoot { get; set; } = "";
 
     public List<HostConfig> Hosts { get; set; } = [];
+
+    /// <summary>In the file only the id of each, and where its definition is. Here the definitions that could be read.</summary>
     public List<ProjectConfig> Projects { get; set; } = [];
+
     public GeneralConfig General { get; set; } = new();
     public List<MysqlTargetConfig> MysqlTargets { get; set; } = [];
     public DatabaseViewerConfig DatabaseViewer { get; set; } = new();
@@ -31,8 +37,30 @@ public sealed class AppConfig
     public IEnumerable<(ProjectConfig? Project, RepoConfig Repo)> AllRepos() =>
         General.Repos.Select(repo => ((ProjectConfig?)null, repo)).Concat(Projects.SelectMany(project => project.Repos.Select(repo => ((ProjectConfig?)project, repo))));
 
-    /// <summary>True for an empty host reference and for a host of kind "local".</summary>
-    public bool IsLocalHost(string? name) => string.IsNullOrEmpty(name) || FindHost(name)?.Kind == EHostKind.Local;
+    /// <summary>True for an empty host reference, for a host of kind "local", and for "local" itself when no host is called that.</summary>
+    public bool IsLocalHost(string? name) =>
+        string.IsNullOrEmpty(name) || (FindHost(name) is { } host ? host.Kind == EHostKind.Local : name.Equals(EnvironmentConfig.LocalName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The host a script runs on: the one it names, or that of its environment. Null for this PC.</summary>
+    /// <param name="project">Null for a script of <see cref="General"/>.</param>
+    /// <exception cref="ApiException">The environment is not there, or has no host.</exception>
+    public string? HostOf(ProjectConfig? project, ScriptConfig script)
+    {
+        if (string.IsNullOrEmpty(script.Environment))
+        {
+            return string.IsNullOrEmpty(script.Host) ? null : script.Host;
+        }
+
+        EnvironmentConfig environment = project?.FindEnvironment(script.Environment)
+                                        ?? throw ApiException.BadRequest($"{script.Name}: there is no environment \"{script.Environment}\" in this project.");
+        return HostOf(environment);
+    }
+
+    /// <summary>Null for this PC.</summary>
+    /// <exception cref="ApiException">It has no host.</exception>
+    public string? HostOf(EnvironmentConfig environment) => environment.IsLocal ? null
+        : string.IsNullOrEmpty(environment.Host) ? throw ApiException.BadRequest($"The environment \"{environment.Name}\" has no host yet. Choose one in its settings.")
+        : IsLocalHost(environment.Host) ? null : environment.Host;
 }
 
 public enum EHostKind
@@ -69,32 +97,6 @@ public sealed class HostConfig
     public string Alias => string.IsNullOrEmpty(SshAlias) ? Name : SshAlias;
 }
 
-public sealed class ProjectConfig
-{
-    /// <summary>Used in URLs and job history: lowercase letters, digits and dashes.</summary>
-    public string Id { get; set; } = "";
-
-    public string Name { get; set; } = "";
-
-    /// <summary>Relative to <see cref="AppConfig.ProjectsRoot"/>. Script and log paths of the project on this PC are relative to it.</summary>
-    public string RootPath { get; set; } = "";
-
-    public List<ServiceConfig> Services { get; set; } = [];
-    public List<ScriptConfig> Scripts { get; set; } = [];
-
-    /// <summary>Names of the <see cref="AppConfig.MysqlTargets"/> that belong to this project.</summary>
-    public List<string> Databases { get; set; } = [];
-
-    /// <summary>Where the project is deployed, for the status pages. Its names are also groups of the logs.</summary>
-    public List<EnvironmentConfig> Environments { get; set; } = [];
-
-    /// <summary>The git repositories of this project; "Set up" clones the ones that are not on this PC.</summary>
-    public List<RepoConfig> Repos { get; set; } = [];
-
-    /// <summary>Folders of repositories listed elsewhere (under general or another project) that this project needs too.</summary>
-    public List<string> SharedRepos { get; set; } = [];
-}
-
 /// <summary>A git repository in the projects folder. Listed once, where it belongs.</summary>
 public sealed class RepoConfig
 {
@@ -111,43 +113,6 @@ public sealed class RepoConfig
     public bool Submodules { get; set; }
 }
 
-public sealed class EnvironmentConfig
-{
-    /// <summary>"prod", "dev", …; unique within the project.</summary>
-    public string Name { get; set; } = "";
-
-    /// <summary>False: nothing is running there yet. Its endpoints are listed but not checked.</summary>
-    public bool Deployed { get; set; } = true;
-
-    public List<EndpointConfig> Endpoints { get; set; } = [];
-}
-
-public enum EEndpointKind
-{
-    /// <summary>GET <see cref="EndpointConfig.Url"/>, with a look at the certificate.</summary>
-    Http,
-
-    /// <summary>Connect to <see cref="EndpointConfig.Address"/> and close. Not for MySQL, which blocks a client that does this often.</summary>
-    Tcp,
-}
-
-public sealed class EndpointConfig
-{
-    /// <summary>Label, unique within the environment.</summary>
-    public string Name { get; set; } = "";
-
-    public EEndpointKind Kind { get; set; }
-
-    /// <summary>For kind http. Redirects are not followed.</summary>
-    public string? Url { get; set; }
-
-    /// <summary>For kind tcp: "host:port".</summary>
-    public string? Address { get; set; }
-
-    /// <summary>For kind http. Default: any 2xx.</summary>
-    public int? ExpectedStatus { get; set; }
-}
-
 /// <summary>What belongs to no single project; shown under General.</summary>
 public sealed class GeneralConfig
 {
@@ -158,136 +123,6 @@ public sealed class GeneralConfig
 
     /// <summary>Repositories that several projects use, or none.</summary>
     public List<RepoConfig> Repos { get; set; } = [];
-}
-
-public sealed class ServiceConfig
-{
-    public string Name { get; set; } = "";
-
-    /// <summary>Docker container name when the service runs in Docker.</summary>
-    public string? Container { get; set; }
-
-    /// <summary>Host ports the service listens on.</summary>
-    public List<int> Ports { get; set; } = [];
-
-    public List<LogSourceConfig> LogSources { get; set; } = [];
-}
-
-public enum ELogSourceType
-{
-    Docker,
-    File,
-}
-
-public sealed class LogSourceConfig
-{
-    /// <summary>Label, unique within the service, e.g. "docker", "manual", "prod".</summary>
-    public string Name { get; set; } = "";
-
-    public ELogSourceType Type { get; set; }
-
-    /// <summary>Host name; empty = this PC. The logs are grouped by it.</summary>
-    public string? Host { get; set; }
-
-    /// <summary>For type docker.</summary>
-    public string? Container { get; set; }
-
-    /// <summary>For type file. Relative to the project root, or to the projectsRoot of the host. May hold globs, and %DATE% which becomes today's yyyyMMdd.</summary>
-    public string? Path { get; set; }
-}
-
-/// <summary>Scripts the app treats specially; everything else is <see cref="Tool"/>.</summary>
-public enum EScriptRole
-{
-    Tool,
-    RunDocker,
-    RunManual,
-    Stop,
-    Logs,
-    Sync,
-}
-
-public enum EScriptRunner
-{
-    /// <summary>A normal job: ends with the app.</summary>
-    Process,
-
-    /// <summary>A detached "screen" session on the host: survives the app and the connection.</summary>
-    Screen,
-}
-
-public sealed class ScriptConfig
-{
-    /// <summary>Unique within the project.</summary>
-    public string Id { get; set; } = "";
-
-    public string Name { get; set; } = "";
-    public string? Description { get; set; }
-    public EScriptRole Role { get; set; } = EScriptRole.Tool;
-
-    /// <summary>Heading in the script list, e.g. "Release". Empty: chosen from role and host.</summary>
-    public string? Group { get; set; }
-
-    /// <summary>Script file, relative to the project root; for a remote host relative to the host's projectsRoot.</summary>
-    public string Path { get; set; } = "";
-
-    /// <summary>Used instead of <see cref="Path"/> when the app runs on Windows (e.g. a .cmd twin). Local scripts only.</summary>
-    public string? WindowsPath { get; set; }
-
-    /// <summary>Relative like <see cref="Path"/>. Default: the folder the script is in.</summary>
-    public string? WorkingDirectory { get; set; }
-
-    /// <summary>Host name; empty = this PC.</summary>
-    public string? Host { get; set; }
-
-    public EScriptRunner Runner { get; set; } = EScriptRunner.Process;
-
-    /// <summary>Ask before running.</summary>
-    public bool Confirm { get; set; }
-
-    public List<ScriptArgConfig> Args { get; set; } = [];
-
-    [Secret] public Dictionary<string, string> Env { get; set; } = [];
-}
-
-public enum EScriptArgType
-{
-    /// <summary>Free text.</summary>
-    Text,
-
-    /// <summary>One of <see cref="ScriptArgConfig.Choices"/>.</summary>
-    Choice,
-
-    /// <summary>On/off; default "true" or "false".</summary>
-    Flag,
-
-    /// <summary>Free text split into several arguments like a shell does ("a 'b c'" is two); format applies to each.</summary>
-    Extra,
-
-    /// <summary>Always passes <see cref="ScriptArgConfig.Format"/> as it is; no field in the form.</summary>
-    Fixed,
-}
-
-/// <summary>
-/// One field of the run form. Arguments are passed in the order they are listed. In format, default and choices
-/// "{projectsRoot}" stands for the projects root of the machine the script runs on.
-/// </summary>
-public sealed class ScriptArgConfig
-{
-    public string Name { get; set; } = "";
-    public string? Label { get; set; }
-    public string? Help { get; set; }
-    public EScriptArgType Type { get; set; } = EScriptArgType.Text;
-
-    /// <summary>
-    /// What is passed: for text/choice "{value}" is replaced ("--only={value}") and an empty value passes nothing;
-    /// for a flag it is the literal argument passed when on ("--dry-run"). Exactly one argument, except for type extra.
-    /// </summary>
-    public string Format { get; set; } = "{value}";
-
-    public bool Required { get; set; }
-    public string? Default { get; set; }
-    public List<string> Choices { get; set; } = [];
 }
 
 public enum EMysqlMode

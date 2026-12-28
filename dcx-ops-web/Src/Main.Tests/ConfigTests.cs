@@ -21,7 +21,8 @@ public sealed class ConfigTests : IDisposable
     [Fact]
     public void ExampleConfig_LoadsWithoutBrokenReferences()
     {
-        _app.WriteConfig(File.ReadAllText(_app.Paths.ExampleConfigFile));
+        _app.WriteConfig(File.ReadAllText(_app.Paths.ExampleConfigFile).Replace("{ \"id\": \"my-other-app\", \"file\": \"my-other-app/dcx-ops.project.json\" }", ""));
+        _app.WriteProject("my-app", File.ReadAllText(Path.Combine(Path.GetDirectoryName(_app.Paths.ExampleConfigFile)!, "example.project.json")));
 
         ConfigSnapshot snapshot = _app.Config.Current;
 
@@ -61,8 +62,8 @@ public sealed class ConfigTests : IDisposable
     {
         _app.WriteConfig("""
             {
-              "hosts": [ { "name": "mini", "address": "CHANGE_ME" } ],
-              "projects": [ { "id": "app", "databases": [ "nope" ], "scripts": [ { "id": "s", "host": "gone" } ] } ],
+              "hosts": [ { "name": "lab", "address": "CHANGE_ME" } ],
+              "projects": [ { "id": "app", "databases": [ "nope" ], "scripts": [ { "id": "s", "path": "s.sh", "host": "gone" } ] } ],
             }
             """);
 
@@ -71,7 +72,7 @@ public sealed class ConfigTests : IDisposable
         Assert.Equal(3, warnings.Count);
         Assert.Contains(warnings, warning => warning.Contains("\"nope\""));
         Assert.Contains(warnings, warning => warning.Contains("\"gone\""));
-        Assert.Contains(warnings, warning => warning.StartsWith("hosts/mini/address"));
+        Assert.Contains(warnings, warning => warning.StartsWith("hosts/lab/address"));
     }
 
     [Fact]

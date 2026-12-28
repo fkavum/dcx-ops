@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocalStorage } from '@mantine/hooks'
 import { useEffect } from 'react'
 import { api, type Problem } from '../../api/client'
+import type { EndpointConfig } from '../../api/types'
 
 export type { Problem }
 
@@ -55,6 +56,9 @@ export function useStatus() {
     refetchInterval: ({ state }) => (state.data?.some(({ checking }) => checking) ? 500 : 15_000),
   })
 }
+
+/** Checks one endpoint, which need not be saved. */
+export const testEndpoint = (endpoint: EndpointConfig) => api.post<NonNullable<StatusEntry['result']>>('/status/test-endpoint', endpoint)
 
 export interface CheckRequest {
   ids?: string[]

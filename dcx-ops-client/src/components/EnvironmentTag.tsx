@@ -1,12 +1,20 @@
 import { Badge } from '@mantine/core'
-import { isProduction } from './environments'
+import { colorOf, useEnvironmentLook, type EnvironmentLook } from './environments'
 
-const colors: Record<string, string> = { local: 'gray', dev: 'blue' }
+interface EnvironmentTagProps {
+  name: string
+  /** Ids of the projects it belongs to: another one may have a different environment of this name. */
+  projects?: string[]
+  /** How to show it, when that is known; otherwise it is looked up in the config. */
+  look?: EnvironmentLook
+}
 
-/** Where something runs. Production is the only one that is filled, so that it is never taken for another. */
-export function EnvironmentTag({ name }: { name: string }) {
+/** Where something runs. Production is the only kind that is filled, so that it is never taken for another. */
+export function EnvironmentTag({ name, projects, look }: EnvironmentTagProps) {
+  const found = useEnvironmentLook(name, projects)
+  const { kind, color } = look ?? found
   return (
-    <Badge tt="none" variant={isProduction(name) ? 'filled' : 'light'} color={isProduction(name) ? 'red' : (colors[name.toLowerCase()] ?? 'grape')} style={{ flexShrink: 0 }}>
+    <Badge tt="none" variant={kind === 'production' ? 'filled' : 'light'} color={colorOf({ kind, color })} style={{ flexShrink: 0 }}>
       {name}
     </Badge>
   )

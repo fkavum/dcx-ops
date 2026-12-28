@@ -54,13 +54,16 @@ public sealed class RepoDetector(IConfigStore configStore, RepoInspector inspect
             throw ApiException.NotFound($"No project \"{unknown.Project}\" in the config.");
         }
 
-        configStore.Update(text =>
+        configStore.Edit(files =>
         {
-            JsonObject general = ConfigText.GetSection(text, "general") as JsonObject ?? new JsonObject();
-            JsonArray projects = ConfigText.GetSection(text, "projects") as JsonArray ?? new JsonArray();
-            string before = general.ToJsonString() + projects.ToJsonString();
-            Dictionary<string, JsonObject> owners = projects.OfType<JsonObject>().ToDictionary(project => project["id"]!.GetValue<string>());
-            owners[""] = general;
+            // Per owner, "" for general, an object with only the two lists this is about.
+            Dictionary<string, JsonObject> owners = config.Projects.ToDictionary(project => project.Id, project =>
+            {
+                string text = files.GetProject(project.Id);
+                return new JsonObject { ["repos"] = ConfigText.GetSection(text, "repos"), ["sharedRepos"] = ConfigText.GetSection(text, "sharedRepos") };
+            });
+            JsonObject general = owners[""] = ConfigText.GetSection(files.Main, "general") as JsonObject ?? new JsonObject();
+            Dictionary<string, string> before = owners.ToDictionary(item => item.Key, item => item.Value.ToJsonString());
 
             foreach ((FoundRepo repo, string project) in chosen)
             {
@@ -106,13 +109,22 @@ public sealed class RepoDetector(IConfigStore configStore, RepoInspector inspect
                 }
             }
 
-            if (general.ToJsonString() + projects.ToJsonString() == before)
+            foreach ((string id, JsonObject owner) in owners.Where(item => item.Value.ToJsonString() != before[item.Key]))
             {
-                return text;
-            }
+                if (id == "")
+                {
+                    files.Main = ConfigText.SetSection(files.Main, "general", general);
+                    continue;
+                }
 
-            text = projects.Count > 0 ? ConfigText.SetSection(text, "projects", projects) : text;
-            return general.Count > 0 ? ConfigText.SetSection(text, "general", general) : text;
+                foreach (string list in new[] { "repos", "sharedRepos" })
+                {
+                    if (owner[list] is { } value)
+                    {
+                        files.SetProject(id, ConfigText.SetSection(files.GetProject(id), list, value));
+                    }
+                }
+            }
         });
 
         static JsonArray Child(JsonObject owner, string name)
@@ -207,8 +219,7 @@ public sealed class RepoDetector(IConfigStore configStore, RepoInspector inspect
         HashSet<string> users = config.Projects.Where(project => Leads(project,
             [
                 ..PathsOf(project.Scripts),
-                ..project.Services.SelectMany(service => service.LogSources)
-                    .Where(source => source.Type == ELogSourceType.File && config.IsLocalHost(source.Host)).Select(source => source.Path),
+                ..project.Services.SelectMany(service => service.Local.LogSources).Where(source => source.Type == ELogSourceType.File).Select(source => source.Path),
             ])).Select(project => project.Id).ToHashSet();
         if (Leads(null, PathsOf(config.General.Scripts)))
         {

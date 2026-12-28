@@ -61,7 +61,7 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
                 Projects = projects.Select(project => project.Id).ToList(),
                 Host = isLocal ? null : target.Host,
                 ServiceProject = !isLocal || target.Mode != EMysqlMode.Container ? null
-                    : projects.Concat(config.Projects).FirstOrDefault(project => project.Services.Any(service => service.Container == target.Container))?.Id,
+                    : projects.Concat(config.Projects).FirstOrDefault(project => project.Services.Any(service => service.Local.Container == target.Container))?.Id,
             },
             cancellationToken => mysql.CheckAsync(target, cancellationToken));
     }
@@ -75,12 +75,17 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
 
     private static string DescribeService(ServiceConfig service)
     {
-        string ports = service.Ports.Count == 0 ? "" : $"port {string.Join(", ", service.Ports)}";
-        return string.Join(" · ", new[] { service.Container == null ? "" : $"container {service.Container}", ports }.Where(part => part.Length > 0));
+        ServiceEnvironmentConfig here = service.Local;
+        string ports = here.Ports.Count == 0 ? "" : $"port {string.Join(", ", here.Ports)}";
+        return string.Join(" · ", new[] { string.IsNullOrEmpty(here.Container) ? "" : $"container {here.Container}", ports }.Where(part => part.Length > 0));
     }
 
-    private static bool Uses(AppConfig config, ProjectConfig project, string host) =>
-        project.Services.Any(service => service.LogSources.Any(source => source.Host == host))
-        || project.Scripts.Any(script => script.Host == host)
-        || project.Databases.Any(name => config.FindMysqlTarget(name)?.Host == host);
+    /// <summary>With a log, a script or a database there. That an environment names it is not enough: its endpoints are reached without the host.</summary>
+    private static bool Uses(AppConfig config, ProjectConfig project, string host)
+    {
+        HashSet<string> environments = project.Environments.Where(environment => !environment.IsLocal && environment.Host == host).Select(environment => environment.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return project.Services.Any(service => service.Environments.Any(item => item.LogSources.Count > 0 && environments.Contains(item.Environment)))
+               || project.Scripts.Any(script => script.Host == host || (script.Environment != null && environments.Contains(script.Environment)))
+               || project.Databases.Any(name => config.FindMysqlTarget(name)?.Host == host);
+    }
 }

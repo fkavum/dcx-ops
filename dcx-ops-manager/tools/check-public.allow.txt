@@ -1,0 +1,56 @@
+# Words that check-public.mjs does not report, although a config may use them as a name. Only words that say nothing about anybody: this file is
+# published. One on each line, whatever the case.
+
+# this tool
+dcx
+ops
+testapp
+
+# places
+dev
+local
+prod
+github
+github.com
+
+# folders and files
+apps
+docs
+lib
+log
+logs
+opt
+packages
+scripts
+templates
+tools
+
+# parts of a project, programs
+bash
+card
+client
+cmd
+docker
+game
+general
+git
+mysql
+python
+root
+runner
+server
+web
+
+# what scripts do, and usual options
+--dry-run
+echo.
+manager
+release
+serve
+stop
+stop.sh
+sync
+test
+tool
+trap
+twin

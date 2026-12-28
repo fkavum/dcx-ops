@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
@@ -67,6 +68,61 @@ public sealed class ScriptTests : IDisposable
     }
 
     [Fact]
+    public void AFormatWithASpace_IsSeveralArguments_AndTheValueNeverSplits()
+    {
+        ScriptConfig script = Script(
+            Arg("tag", EScriptArgType.Text, "--tag {value}"),
+            Arg("note", EScriptArgType.Text, "\"--note=By me: {value}\" -x"),
+            Arg("mode", EScriptArgType.Flag, "--mode fast"),
+            Arg("retry", EScriptArgType.Fixed, "--retries 3"),
+            Arg("mount", EScriptArgType.Extra, "-v {value}"),
+            Arg("odd", EScriptArgType.Text, "it's={value}\\"));
+
+        Assert.Equal(
+            ["--tag", "a 'b' \"c\" $d", "--note=By me: x y", "-x", "--mode", "fast", "--retries", "3", "-v", "a b", "-v", "c", "it's=1\\"],
+            ScriptArguments.Build(script, new Dictionary<string, string?>
+            {
+                ["tag"] = "a 'b' \"c\" $d", ["note"] = "x y", ["mode"] = "true", ["mount"] = "'a b' c", ["odd"] = "1",
+            }));
+        Assert.Equal(["--retries", "3"], ScriptArguments.Build(script, new Dictionary<string, string?>()));
+    }
+
+    [Fact]
+    public void SeveralValues_AreJoinedOrRepeated()
+    {
+        ScriptArgConfig only = new() { Name = "only", Type = EScriptArgType.Choice, Format = "--only={value}", Choices = ["a", "b", "c"], Multiple = true, Separator = ",", Default = "a\nc" };
+        ScriptArgConfig files = new() { Name = "files", Format = "-f {value}", Multiple = true, Required = true };
+        ScriptArgConfig ports = new() { Name = "ports", Type = EScriptArgType.Number, Multiple = true, Max = 9 };
+        ScriptConfig script = Script(only, files, ports);
+
+        Assert.Equal(["--only=a,c", "-f", "x y", "-f", "z"], ScriptArguments.Build(script, new Dictionary<string, string?> { ["files"] = " x y \n\nz" }));
+        Assert.Equal(["-f", "x", "1", "2"], ScriptArguments.Build(script, new Dictionary<string, string?> { ["only"] = "", ["files"] = "x", ["ports"] = "1\r\n2" }));
+        Assert.Contains("is required", Refused(new() { ["files"] = "\n" }));
+        Assert.Contains("\"d\" is not one of", Refused(new() { ["files"] = "x", ["only"] = "a\nd" }));
+        Assert.Contains("at most 9", Refused(new() { ["files"] = "x", ["ports"] = "1\n10" }));
+        Assert.Contains("control characters", Refused(new() { ["files"] = "x\ty" }));
+
+        string Refused(Dictionary<string, string?> values) => Assert.Throws<ApiException>(() => ScriptArguments.Build(script, values)).Message;
+    }
+
+    [Fact]
+    public void Describe_ShowsEveryArgument_AlsoWhenOneIsWrong()
+    {
+        ScriptConfig script = Script(
+            new ScriptArgConfig { Name = "version", Required = true, Format = "--version={value}" },
+            Arg("mode", EScriptArgType.Choice, "{value}", null, "--docker", "--source"),
+            Arg("dry", EScriptArgType.Flag, "--dry-run"),
+            new ScriptArgConfig { Name = "n", Type = EScriptArgType.Number, Format = "-n {value}", Min = 1.5m },
+            Arg("name", EScriptArgType.Text, "--name={value}", "it's"));
+
+        IReadOnlyList<ArgumentPreview> arguments = ScriptArguments.Describe(script, new Dictionary<string, string?> { ["dry"] = "true" });
+
+        Assert.Equal(["", "", "--dry-run", "", "'--name=it'\\''s'"], arguments.Select(argument => argument.Text));
+        Assert.Equal(["'--version=two words'", "--docker", "--dry-run", "-n 1.5", "'--name=it'\\''s'"], arguments.Select(argument => argument.Example));
+        Assert.Equal(["version is required.", null, null, null, null], arguments.Select(argument => argument.Problem));
+    }
+
+    [Fact]
     public void ShellCommand_QuotesEverythingButTheHomeFolder()
     {
         ScriptConfig script = new() { Name = "S", Path = "~/my builds/build.sh" };
@@ -109,7 +165,7 @@ public sealed class ScriptTests : IDisposable
             { "projects": [ { "id": "p", "name": "P", "rootPath": "{{_app.Root}}", "scripts": [
               { "id": "s", "name": "S", "path": "tools/s.sh", "env": { "TOKEN": "t-1" }, "args": [ { "name": "more", "type": "extra" } ] } ] } ] }
             """);
-        ScriptService scripts = new(_app.Config, _app.Jobs, Sessions());
+        ScriptService scripts = new(_app.Config, _app.Jobs, Sessions(), _app.NewEditor());
         var request = new ScriptRequest("p", "s", new Dictionary<string, string?> { ["more"] = """'a b' "$HOME" it\'s""" });
 
         Assert.Equal($"bash {_app.Root}/tools/s.sh 'a b' '$HOME' 'it'\\''s'", scripts.Preview(request).CommandLine);
@@ -124,6 +180,41 @@ public sealed class ScriptTests : IDisposable
 
         Assert.Contains("no argument", scripts.Preview(request with { Args = new() { ["x"] = "1" } }).Problem);
         Assert.Equal(404, (await Assert.ThrowsAsync<ApiException>(() => scripts.RunAsync(request with { Script = "nope" }))).Status);
+    }
+
+    [Fact]
+    public async Task TestRun_RunsTheDraft_AfterTheChecksOfSaving()
+    {
+        await File.WriteAllTextAsync(_app.PathOf("s.sh"), "printf '<%s>' \"$@\"; echo \" $TOKEN\"\n");
+        _app.WriteConfig($$"""
+            { "projects": [ { "id": "p", "name": "P", "rootPath": "{{_app.Root}}", "scripts": [ { "id": "s", "path": "other.sh", "env": { "TOKEN": "t-1" } } ] } ] }
+            """);
+        ScriptService scripts = new(_app.Config, _app.Jobs, Sessions(), _app.NewEditor());
+        _ = _app.Config.Current; // converts the file
+        string before = await File.ReadAllTextAsync(_app.ProjectPath("p"));
+        JsonObject Draft(string json) => (JsonObject)JsonNode.Parse(json)!;
+
+        // Over a stored one: the masked value is the stored one. Nothing is saved.
+        ScriptRun run = await scripts.TestRunAsync(new ScriptRequest("p", "s", new() { ["a"] = "x y" }, Draft("""
+            { "path": "s.sh", "env": { "TOKEN": "********" }, "args": [ { "name": "a", "format": "--a {value}" } ] }
+            """)));
+        JobInfo job = await _app.Jobs.WaitAsync(run.Job.Id);
+        Assert.Equal((0, "Test: s"), (job.ExitCode, job.Title));
+        Assert.Contains("<--a><x y> t-1", _app.OutputOf(job.Id));
+
+        // A new one.
+        run = await scripts.TestRunAsync(new ScriptRequest("p", null, null, Draft("""{ "id": "new", "path": "s.sh", "args": [ { "name": "yes", "type": "fixed", "format": "--yes" } ] }""")));
+        job = await _app.Jobs.WaitAsync(run.Job.Id);
+        Assert.Contains("<--yes>", _app.OutputOf(job.Id));
+        Assert.Equal(before, await File.ReadAllTextAsync(_app.ProjectPath("p")));
+
+        // What could not be saved does not run.
+        async Task<string> RefusedAsync(string? script, string draft) =>
+            string.Join("; ", (await Assert.ThrowsAsync<ApiException>(() => scripts.TestRunAsync(new ScriptRequest("p", script, null, Draft(draft))))).Fields!.Select(field => $"{field.Field}: {field.Message}"));
+        Assert.StartsWith("args[0].format: must hold", await RefusedAsync(null, """{ "id": "new", "path": "s.sh", "args": [ { "name": "a", "format": "--a" } ] }"""));
+        Assert.StartsWith("id: is already used", await RefusedAsync(null, """{ "id": "s", "path": "s.sh" }"""));
+        Assert.StartsWith("host: ", await RefusedAsync("s", """{ "host": "nowhere" }"""));
+        Assert.StartsWith("path: The script does not exist", await RefusedAsync("s", """{ "path": "gone.sh" }"""));
     }
 
     private RemoteSessionService Sessions() =>

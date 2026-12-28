@@ -22,9 +22,6 @@ export function StopDialog({ project, services, target, onClose }: StopDialogPro
   const own = active.filter(({ sharedWith }) => sharedWith.length === 0)
   const shared = active.filter(({ sharedWith }) => sharedWith.length > 0)
 
-  // An option of the shared launcher's stop script.
-  const keepsInfra = argsOf(stopScript(project)).some(({ format }) => format === '--stop-infra')
-
   function close() {
     setValues({})
     onClose()
@@ -51,18 +48,16 @@ export function StopDialog({ project, services, target, onClose }: StopDialogPro
       ) : (
         <Stack gap="sm">
           <div>
-            {own.length > 0 ? (stopScript(project) ? 'Running now:' : 'Takes down:') : 'None of its own services is running. The stop script still cleans up containers and ports.'}
+            {own.length > 0 ? (stopScript(project) ? 'Running now:' : 'Takes down:') : `None of its own services is running.${stopScript(project) ? ' The stop script still cleans up what is left.' : ''}`}
             <List fz="sm">
               {own.map(({ name, detail, origin }) => (
                 <List.Item key={name}>
-                  {name} <Text span c="dimmed" fz="xs">{origin === 'source' ? 'from source' : detail}</Text>
+                  {name} <Text span c="dimmed" fz="xs">{origin === 'process' ? 'by the app' : detail}</Text>
                 </List.Item>
               ))}
             </List>
           </div>
-          {keepsInfra && (
-            <Text fz="sm">The stop script leaves the infrastructure (database, cache) running, unless you choose otherwise below.</Text>
-          )}
+          {project.stop?.note && <Text fz="sm">{project.stop.note}</Text>}
           {shared.length > 0 && (
             <Text fz="sm">
               Also used by other projects: {shared.map(({ name, sharedWith }) => `${name} (${sharedWith.join(', ')})`).join(', ')}.

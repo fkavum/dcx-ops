@@ -1,8 +1,8 @@
 import { ActionIcon, Alert, Badge, Button, Group, Menu, Text } from '@mantine/core'
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, Route, Routes, useNavigate } from 'react-router-dom'
 import { useJobs } from '../../api/hooks'
-import { isFinished, type JobInfo, type ProjectConfig } from '../../api/types'
+import { isFinished, type JobInfo, type LogSourceConfig, type ProjectConfig, type StartModeConfig } from '../../api/types'
 import type { ProjectSectionProps } from '../../app/sections'
 import { DataTable, type Column } from '../../components/DataTable'
 import { EmptyState } from '../../components/EmptyState'
@@ -12,32 +12,51 @@ import { PaneGrid } from '../../components/PaneGrid'
 import { Panel } from '../../components/Panel'
 import { TerminalPane } from '../../components/TerminalPane'
 import { addOpenLog } from '../logs/selection'
-import { useServices, useStart, type ServiceStatus, type StartMode } from './api'
-import { runScript, stopScript } from './scripts'
+import { useServices, useStart, type ServiceStatus } from './api'
+import ServicesEditor, { NoServices } from './edit/ServicesEditor'
+import { inSentence, modesOf, stopScript } from './scripts'
 import { StartDialog } from './StartDialog'
 import { StopDialog } from './StopDialog'
 
 const stateColors = { stopped: 'gray', starting: 'blue', running: 'teal' }
-const originNames = { docker: 'in Docker', source: 'from source', outside: 'outside the app' }
+const originNames = { docker: 'in Docker', process: 'by the app', outside: 'outside the app' }
 
-export default function ServicesPage({ config, project }: ProjectSectionProps) {
+export default function ServicesPage(props: ProjectSectionProps) {
+  return (
+    <Routes>
+      <Route path="edit/*" element={<ServicesEditor {...props} />} />
+      <Route path="*" element={<Services {...props} />} />
+    </Routes>
+  )
+}
+
+function Services({ project }: ProjectSectionProps) {
   const status = useServices(project.id)
   const jobs = useJobs({ project: project.id })
   const start = useStart(project.id)
   const navigate = useNavigate()
-  const [startOpen, setStartOpen] = useState(false)
+  const [starting, setStarting] = useState<StartModeConfig | null>(null)
   const [stopping, setStopping] = useState<string | null>(null)
   const [closed, setClosed] = useState<string[]>([])
 
   const services = status.data?.services ?? []
-  const modes = (['docker', 'manual'] as const).filter((mode) => runScript(project, mode))
+  const modes = modesOf(project)
   const panes = visibleJobs(jobs.data ?? []).filter(({ id }) => !closed.includes(id))
   const busy = (jobs.data ?? []).some(({ kind, state }) => (kind === 'service-start' || kind === 'service-stop') && !isFinished(state))
 
   function openLogs(service: ServiceStatus) {
-    const source = localLogSource(config.hosts, project, service)
-    if (source) addOpenLog({ project: project.id, service: service.name, source })
+    const local = localPlace(project, service)
+    const source = localLogSource(local?.logSources ?? [], service)
+    if (local && source) addOpenLog({ project: project.id, service: service.name, environment: local.environment, source })
     navigate(`/projects/${project.id}/logs`)
+  }
+
+  if (project.services.length === 0) {
+    return (
+      <Page title="Services" actions={<Button component={Link} to="edit" variant="default">Edit services</Button>}>
+        <NoServices project={project.id} />
+      </Page>
+    )
   }
 
   const columns: Column<ServiceStatus>[] = [
@@ -85,29 +104,36 @@ export default function ServicesPage({ config, project }: ProjectSectionProps) {
     {
       key: 'actions',
       align: 'right',
-      width: 190,
+      width: 240,
       render: (service) => (
         <Group gap={4} justify="flex-end" wrap="nowrap">
-          {project.services.find(({ name }) => name === service.name)?.logSources.length ? (
+          {project.services.find(({ name }) => name === service.name)?.environments.some(({ logSources }) => logSources.length > 0) ? (
             <Button size="compact-xs" variant="subtle" onClick={() => openLogs(service)}>
               Logs
             </Button>
           ) : null}
-          {service.state === 'stopped' && modes.length > 0 && (
-            <StartMenu modes={modes} disabled={busy || start.isPending} onStart={(mode) => start.mutate({ mode, service: service.name })} />
+          {service.state === 'stopped' && service.modes.length > 0 && (
+            <StartMenu
+              modes={modes.filter(({ id }) => service.modes.includes(id))}
+              disabled={busy || start.isPending}
+              onStart={(mode) => start.mutate({ mode, service: service.name })}
+            />
           )}
           {service.state !== 'stopped' && (
             <Button
               size="compact-xs"
               variant="light"
               color="red"
-              disabled={service.origin === 'outside'}
-              title={service.origin === 'outside' ? 'Started outside the app: stop it there, or stop the whole project' : undefined}
+              disabled={service.origin === 'outside' && !service.canStopOutside}
+              title={service.origin === 'outside' && !service.canStopOutside ? 'Started outside the app: stop it there, or stop the whole project' : undefined}
               onClick={() => setStopping(service.name)}
             >
               Stop
             </Button>
           )}
+          <Button component={Link} to={`edit/${encodeURIComponent(service.name)}`} size="compact-xs" variant="subtle" color="gray" aria-label={`Edit ${service.name}`}>
+            Edit
+          </Button>
         </Group>
       ),
     },
@@ -120,17 +146,23 @@ export default function ServicesPage({ config, project }: ProjectSectionProps) {
       actions={
         <>
           {modes.map((mode) => (
-            <Button key={mode} disabled={busy} loading={start.isPending} variant={mode === modes[0] ? 'filled' : 'light'} onClick={() => start.mutate({ mode })}>
-              {mode === 'docker' ? 'Start in Docker' : 'Start from source'}
+            <Button
+              key={mode.id}
+              title={mode.description ?? undefined}
+              disabled={busy}
+              variant={mode === modes[0] ? 'filled' : 'light'}
+              onClick={() => setStarting(mode)}
+            >
+              Start {inSentence(mode.name)}…
             </Button>
           ))}
-          {modes.length > 0 && (
-            <Button variant="default" disabled={busy} onClick={() => setStartOpen(true)}>
-              Options / my terminal…
+          {project.services.length > 0 && (
+            <Button color="red" variant="light" disabled={busy} onClick={() => setStopping('all')}>
+              Stop…
             </Button>
           )}
-          <Button color="red" variant="light" disabled={busy} onClick={() => setStopping('all')}>
-            Stop…
+          <Button component={Link} to="edit" variant="default">
+            Edit services
           </Button>
         </>
       }
@@ -143,16 +175,21 @@ export default function ServicesPage({ config, project }: ProjectSectionProps) {
       )}
       <div style={{ flexShrink: 0 }}>
         <Panel flush>
-          <DataTable columns={columns} rows={services} rowKey={({ name }) => name} empty={status.isLoading ? 'Loading…' : 'No services in the config.'} />
+          <DataTable columns={columns} rows={services} rowKey={({ name }) => name} empty={status.isLoading ? 'Loading…' : 'No answer yet.'} />
         </Panel>
       </div>
-      {!stopScript(project) && services.length > 0 && (
+      {modes.length === 0 && (
+        <Text fz="sm" c="orange">
+          Nothing says yet how these services start, so there is no Start button. Use Edit on a service and choose a way under “How it starts”.
+        </Text>
+      )}
+      {!stopScript(project) && project.stop?.kind !== 'command' && services.length > 0 && (
         <Text c="dimmed" fz="xs">
-          No script with the role "stop" in the config: Stop only ends the app's jobs and this project's own containers.
+          No script stops this project: Stop ends each service on its own, and leaves containers that other projects use.
         </Text>
       )}
       <Text c="dimmed" fz="xs">
-        When DCX Ops closes, services in Docker keep running and services started from source stop.
+        When DCX Ops closes, services in Docker keep running and services that run in its jobs stop.
       </Text>
       {panes.length === 0 ? (
         <EmptyState title="Nothing started from here">
@@ -176,13 +213,13 @@ export default function ServicesPage({ config, project }: ProjectSectionProps) {
           ))}
         </PaneGrid>
       )}
-      <StartDialog project={project} opened={startOpen} onClose={() => setStartOpen(false)} />
+      <StartDialog project={project} mode={starting} onClose={() => setStarting(null)} />
       <StopDialog project={project} services={services} target={stopping} onClose={() => setStopping(null)} />
     </Page>
   )
 }
 
-function StartMenu({ modes, disabled, onStart }: { modes: StartMode[]; disabled: boolean; onStart: (mode: StartMode) => void }) {
+function StartMenu({ modes, disabled, onStart }: { modes: StartModeConfig[]; disabled: boolean; onStart: (mode: string) => void }) {
   return (
     <Menu position="bottom-end">
       <Menu.Target>
@@ -192,8 +229,8 @@ function StartMenu({ modes, disabled, onStart }: { modes: StartMode[]; disabled:
       </Menu.Target>
       <Menu.Dropdown>
         {modes.map((mode) => (
-          <Menu.Item key={mode} onClick={() => onStart(mode)}>
-            {mode === 'docker' ? 'In Docker' : 'From source'}
+          <Menu.Item key={mode.id} onClick={() => onStart(mode.id)}>
+            {mode.name}
           </Menu.Item>
         ))}
       </Menu.Dropdown>
@@ -216,12 +253,13 @@ function visibleJobs(jobs: JobInfo[]): JobInfo[] {
   return visible.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
+const localPlace = (project: ProjectConfig, { name }: ServiceStatus) =>
+  project.services.find((service) => service.name === name)?.environments.find(({ environment }) => environment.toLowerCase() === 'local')
+
 /** The configured source that shows what runs right now: the container, or the file a process on this PC writes. */
-function localLogSource(hosts: { name: string; kind: string }[], project: ProjectConfig, status: ServiceStatus) {
-  const sources = project.services
-    .find(({ name }) => name === status.name)!
-    .logSources.filter(({ host }) => !host || hosts.some(({ name, kind }) => name === host && kind === 'local'))
+function localLogSource(sources: LogSourceConfig[], status: ServiceStatus) {
   const docker = sources.find(({ type }) => type === 'docker')
-  const file = sources.find(({ type, name }) => type === 'file' && name === 'manual') ?? sources.find(({ type }) => type === 'file')
-  return (status.origin === 'source' || status.origin === 'outside' ? file : (docker ?? file))?.name
+  const files = sources.filter(({ type }) => type === 'file')
+  // Several files: the last one is that of the process, by the usual order "docker, manual".
+  return (status.origin === 'process' || status.origin === 'outside' ? files.at(-1) : (docker ?? files[0]))?.name
 }

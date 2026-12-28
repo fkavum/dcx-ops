@@ -93,7 +93,7 @@ it by hand.
 ## In a terminal: `sshf`
 
 General / Hosts / SSH, **Terminal alias**: **Set alias** makes `sshf` short for `ssh -F <app config>`, with everything after it passed on
-(`sshf mini`, `sshf mini hostname`, `sshf -t mini screen -r x`); on request also `scpf` and `sftpf`. The web app does not have to run. The
+(`sshf my-server`, `sshf my-server hostname`, `sshf -t my-server screen -r x`); on request also `scpf` and `sftpf`. The web app does not have to run. The
 dialog shows every line and file before it is written, and before it is removed. Name and shells can be chosen.
 
 | Shell | Written to |

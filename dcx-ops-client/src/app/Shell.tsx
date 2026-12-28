@@ -38,6 +38,9 @@ export function Shell({ config, menu, base, children }: ShellProps) {
               <ProjectDot project={project.id} />
             </NavLink>
           ))}
+          <Link className="shell-tab" to="/general/projects/new" title="Add a project">
+            + Project
+          </Link>
         </nav>
         {active > 0 && (
           <Badge component={Link} to="/general/jobs" color="blue" style={{ cursor: 'pointer' }}>

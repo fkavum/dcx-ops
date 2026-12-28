@@ -12,8 +12,9 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder)
     public async Task SaveAsync(string? original, HostForm form)
     {
         HostForm host = Clean(form);
-        configStore.Update(text =>
+        configStore.Edit(files =>
         {
+            string text = files.Main;
             JsonArray hosts = ConfigText.GetSection(text, "hosts") as JsonArray ?? new JsonArray();
             if (host.Name != original && Find(hosts, host.Name!) != null)
             {
@@ -31,10 +32,15 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder)
             }
 
             ConfigText.Merge(entry, host);
-            text = ConfigText.SetSection(text, "hosts", hosts);
-            return original == null || original == host.Name ? text : ConfigText.ReplaceValues(text, "host", original, host.Name!);
-        }, config =>
+            files.Main = ConfigText.SetSection(text, "hosts", hosts);
+            if (original != null && original != host.Name)
+            {
+                files.Main = ConfigText.ReplaceValues(files.Main, "host", original, host.Name!);
+                files.ChangeProjects((_, project) => ConfigText.ReplaceValues(project, "host", original, host.Name!));
+            }
+        }, result =>
         {
+            AppConfig config = result.Config;
             HostConfig saved = config.FindHost(host.Name)!;
             if (SshHosts.FindProblem(config, saved) is { } problem)
             {
@@ -51,18 +57,24 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder)
 
     public async Task RemoveAsync(string name)
     {
-        configStore.Update(text =>
+        configStore.Edit(files =>
         {
-            JsonArray hosts = ConfigText.GetSection(text, "hosts") as JsonArray ?? new JsonArray();
+            JsonArray hosts = ConfigText.GetSection(files.Main, "hosts") as JsonArray ?? new JsonArray();
             JsonObject entry = Require(hosts, name);
-            IReadOnlyList<string> users = ConfigText.FindValues(text, "host", name);
+            List<string> users = [..ConfigText.FindValues(files.Main, "host", name)];
+            files.ChangeProjects((id, project) =>
+            {
+                users.AddRange(ConfigText.FindValues(project, "host", name).Select(where => $"projects/{id}/{where}"));
+                return project;
+            });
             if (users.Count > 0)
             {
-                throw ApiException.Conflict($"Host \"{name}\" is still used in the config by {string.Join(", ", users)}. Change or remove these first.");
+                throw new ApiException(StatusCodes.Status409Conflict,
+                    $"Host \"{name}\" is still used in the config by {string.Join(", ", users)}. Change or remove these first.") { UsedBy = users };
             }
 
             hosts.Remove(entry);
-            return ConfigText.SetSection(text, "hosts", hosts);
+            files.Main = ConfigText.SetSection(files.Main, "hosts", hosts);
         });
         await folder.WriteConfigAsync();
     }

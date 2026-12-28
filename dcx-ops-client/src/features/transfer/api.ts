@@ -9,6 +9,9 @@ export interface ReviewItem {
   note: string
 }
 
+/** Left out, or missing in a file that was edited; not what the other PC did not have. */
+export type ExportPart = 'sshKeys' | 's3'
+
 export interface ExportSummary {
   hosts: number
   projects: number
@@ -20,7 +23,14 @@ export interface ExportSummary {
   knownHosts: number
   alias: string | null
   projectsRoot: string
+  omitted: ExportPart[]
   review: ReviewItem[]
+}
+
+/** What the user leaves out. */
+export interface ExportOptions {
+  withoutSshKeys: boolean
+  withoutS3: boolean
 }
 
 export interface ImportRequest {
@@ -48,10 +58,13 @@ export interface ImportPreview {
   appVersion: string
   source: { os: 'macOs' | 'windows' | 'linux'; osDescription: string; computer: string; projectsRoot: string }
   contents: ExportSummary
+  /** Parts the file does not hold; nothing of them changes here. `effect` says so. */
+  omitted: { name: ExportPart; effect: string }[]
   problems: string[]
   hasSetup: boolean
   projectsRoot: FolderChoice
   sshDir: FolderChoice
+  sshDirIsFixed: boolean
   sections: { name: string; state: Change; added: string[]; changed: string[]; removed: string[] }[]
   keys: { name: string; type: string; fingerprint: string; isDefault: boolean; state: Change }[]
   otherKeys: string[]
@@ -72,24 +85,30 @@ export interface ImportStep {
 export interface ImportResult {
   ok: boolean
   steps: ImportStep[]
-  todo: string[]
+  todo: { text: string; link: string | null; linkTitle: string | null }[]
   review: ReviewItem[]
   backupDir: string | null
 }
 
-export function useExportSummary() {
-  return useQuery({ queryKey: ['config', 'export'], queryFn: () => api.get<ExportSummary>('/transfer/export'), gcTime: 0 })
+const queryOf = ({ withoutSshKeys, withoutS3 }: ExportOptions) => `?withoutSshKeys=${withoutSshKeys}&withoutS3=${withoutS3}`
+
+export function useExportSummary(options: ExportOptions) {
+  return useQuery({
+    queryKey: ['config', 'export', options],
+    queryFn: () => api.get<ExportSummary>(`/transfer/export${queryOf(options)}`),
+    gcTime: 0,
+  })
 }
 
-export const writeExport = (request: { folder: string; fileName: string; overwrite: boolean }) =>
+export const writeExport = (request: { folder: string; fileName: string; overwrite: boolean } & ExportOptions) =>
   api.post<{ path: string; summary: ExportSummary }>('/transfer/export', request)
 
 /** The content of the file, character for character. */
-export const exportText = async () => (await api.post<{ json: string }>('/transfer/export/text')).json
+export const exportText = async (options: ExportOptions) => (await api.post<{ json: string }>(`/transfer/export/text${queryOf(options)}`)).json
 
 /** Hands the file to the browser, which puts it where its downloads go. */
-export async function downloadExport(fileName: string) {
-  const url = URL.createObjectURL(new Blob([await exportText()], { type: 'application/json' }))
+export async function downloadExport(fileName: string, options: ExportOptions) {
+  const url = URL.createObjectURL(new Blob([await exportText(options)], { type: 'application/json' }))
   const link = document.createElement('a')
   link.href = url
   link.download = fileName.endsWith('.json') ? fileName : `${fileName}.json`

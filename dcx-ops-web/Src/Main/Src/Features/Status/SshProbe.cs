@@ -84,7 +84,8 @@ public sealed class SshProbe(IConfigStore configStore, ISshCommandBuilder comman
     private ProcessSpec GreetGitServer(HostConfig host)
     {
         SshHome home = SshHome.Of(configStore.Config);
-        return File.Exists(home.ConfigFile)
+        // Without its key ssh would try nothing, and the server's "Permission denied" would look like a key it does not accept.
+        return File.Exists(home.ConfigFile) && home.KeyOf(host) is { } key && File.Exists(home.KeyFile(key))
             ? new ProcessSpec("ssh", "-F", home.ConfigFile, "-o", "BatchMode=yes", "-T", host.Alias)
             : throw ApiException.Conflict("The app's own ssh is not set up yet: General / Hosts / SSH.");
     }

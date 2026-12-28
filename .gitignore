@@ -1,9 +1,15 @@
 # local config (real hosts, databases, keys) — copy config/example.config.json to create it
 config/local.config.json
 config/*.local.json
+# definitions of your projects — config/example.project.json shows one
+config/projects/
 # older versions of the local config, kept when the page changes it
 config/backups/
 config/*.part
+# your own words for dcx-ops-manager/tools/check-public.mjs
+config/*.local.txt
+# exports hold keys and passwords
+dcx-ops-export-*.json
 
 # runtime data: job history, dumps
 .data/

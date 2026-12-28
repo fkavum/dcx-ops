@@ -4,39 +4,87 @@ Backend `Features/Scripts` and `Features/RemoteSessions`, client `features/scrip
 
 ## What runs where
 
-A script comes from the config: `projects[].scripts`, or `general.scripts` for the General tab. All fields:
-`config/example.config.json`.
+A script comes from `scripts` of its project, or `general.scripts` for the General tab. All fields: [project-model.md](project-model.md#types).
 
-| `host` | `runner` | Runs as |
+| Host | `runner` | Runs as |
 |---|---|---|
 | this PC | `process` | a job (`kind: script`); ends with the app |
 | this PC | `screen` | a screen session on this PC (not on Windows) |
 | another | `process` | a job over ssh; cancelling it, or losing the connection, ends the script on the host |
 | another | `screen` | a screen session on the host; goes on without the app, the connection and this PC |
 
+- The host is `host`, or that of `environment`; with neither it is this PC.
 - Folder: `workingDirectory`, else the script's own.
 - `path` and `workingDirectory` are relative to the project's folder; on another host to the `projectsRoot` of that host (not to the
   project's `rootPath`, which describes this PC). Absolute paths and `~/…` work in both places.
 - Program: `bash`; `python3` for `.py` (`python` on Windows). On Windows `windowsPath` wins: a `.cmd` runs directly and refuses
   arguments with `" % & | < > ^ !`; everything else goes through Git Bash.
-- There is no terminal for a job, so a script that asks a question needs its `--yes` as an argument of type `fixed`.
-  In a screen session it can ask: attach and answer.
+- **Questions**: a job has no terminal and an empty input. A script that asks something gets end-of-file, and normally stops or takes its default. Give it its `--yes` (or `--non-interactive`, `-y`) as an
+  argument that is always passed. In a screen session it can ask: [answer below its output](#answering-a-run), or attach.
+- **Dry run**: a switch that is on by default (`"default": "true"`). Together with `confirm` nothing happens by one wrong click.
 - `confirm: true` asks first and shows the command.
+
+## The editor
+
+Scripts are added and changed on the page (step by step: [adding-a-script.md](adding-a-script.md)). Below the URL of the section: `-new`, `<id>/edit`, `-list` (an id cannot begin with `-`).
+
+- **Left the definition, right the form as it will be**, with the command for the values in it. The definition is checked while it is typed (`?validateOnly=true`), the command comes from
+  `/api/scripts/preview` with the unsaved `draft`: the same code that runs it.
+- **Test run** runs the draft before it is saved, in the same way as a real run: as a job, over ssh, or in `screen`. Its title begins with "Test:". With "Ask before it runs" it asks, too.
+  Remote runs lists a host by itself only when a saved script uses `screen` on it; before that use "Also look on".
+- **JSON** shows the definition as text, to copy it into another project or change much at once. Stored `env` values are not in it: they must be entered again where they are not stored.
+- A new argument gets its option from its name (`Dry run`: `--dry-run`). The name of a stored one can change without changing the command; modes that omit it follow.
+- **Edit scripts** sorts by drag or arrow keys, also between categories. A category is the `group` of its scripts and no more: it is gone when it is empty.
+
+Only what changed is sent, so everything else in the file stays as it was written. Client: `draft.ts` (what the form works on), `formats.ts` (the usual formats), `order.ts` (categories),
+`templates.ts`.
 
 ## Arguments
 
-| `type` | Field | Passes |
-|---|---|---|
-| `text` | text | `format` with `{value}` replaced; nothing when empty |
-| `choice` | list | the same |
-| `flag` | checkbox | `format` when on |
-| `extra` | text | several arguments, split like a shell does (quotes work, nothing is expanded); `format` applies to each |
-| `fixed` | none | `format`, always |
+Passed in the order of the list. The form shows switches below the other fields.
+
+| On the page | `type` | Field | `format` | Entered | Passes |
+|---|---|---|---|---|---|
+| Switch | `flag` | checkbox | `--dry-run` | on | `--dry-run`; nothing when off |
+| Text | `text` | text | `--name={value}` | `my app` | `'--name=my app'`; nothing when empty |
+| | | | `--name {value}` | `my app` | `--name 'my app'`, two arguments |
+| | | | `-n {value}` | `x` | `-n x` |
+| | | | `{value}` | `x` | `x` |
+| Number | `number` | text | as for text | `3` | refused when it is no number, or not between `min` and `max` |
+| Choice | `choice` | dropdown | as for text | | the value; `choiceLabels` says what is shown instead |
+| Always passed | `fixed` | none | `--yes` | | `--yes` |
+| Secret | `secret` | masked | none | | nothing on the command line: an environment variable, see [below](#secrets) |
+| Extra arguments | `extra` | text | `{value}` | `-v "x y"` | `-v 'x y'`: split like a shell does, nothing is expanded; the format applies to each word |
+
+**A space in the format separates arguments**, and quotes keep words together: `"--note=By me: {value}"` is one. What is entered never splits (except for `extra`) and is never expanded: `$HOME`,
+`*` and quotes arrive in the script as they were typed.
+
+**Several values** (`multiple`; text, number, choice): joined into one argument (`separator`: `--only=a,b`) or the argument again for each (`-f a -f b`).
 
 `{projectsRoot}` in `format`, `default` or `choices`, in what is typed, and in `env` values becomes the projects root of the machine the
 script runs on. On another host that needs a `projectsRoot` that starts with `/`: arguments are literal, so `~` would not be expanded.
 
-Order is the order in the config. `POST /api/scripts/preview` builds the command line on the page with the same code that runs it.
+## Secrets
+
+An argument of the type `secret` reaches the script as the environment variable named in `variable`. Empty: the variable is not set at all, so a script can ask by itself:
+
+```bash
+if [ -n "${BUILD_PASSWORD:-}" ]; then use "$BUILD_PASSWORD"; else ask; fi
+```
+
+That works both ways: filled in before the run, or answered with "Send input" when the script asks. The value is used exactly as entered; one line, at most 10,000 bytes.
+
+It is sent once, with the run. The preview gets `********` instead, and the form is cleared after the run: running again asks again. It is in no project file, export, job, log or message; commands
+show `BUILD_PASSWORD=********`. How it gets there:
+
+| Runs as | Way |
+|---|---|
+| a job on this PC | the environment of the process |
+| a job over ssh | in the bash program that goes through the input of ssh, as a variable that is not exported; only the process of the script exports it |
+| in `screen` | the same up to the host. There a pipe with a name (`secrets` in the run folder, mode 600) takes it from the starter to the process of the script, and is deleted. Not in screen's own environment, which would keep it as long as the session lives |
+| starting a project | the environment of the start script, and with a launcher that of the service scripts it writes |
+
+Who can still see it: the script and whatever it starts, the same user and root of that machine (environment and memory of these processes), and anything the script itself prints.
 
 ## Remote runs
 
@@ -49,6 +97,7 @@ the host. That is how it finds runs again after a restart.
 | `run.sh`, `screenrc` | what the session runs. The screenrc sets the log file: the screen of macOS (4.00.03) has no `-Logfile` |
 | `env` | the script's `env` values; deleted as soon as the script starts |
 | `output.log` | everything the session's terminal showed |
+| `secrets` | a pipe, never a file with content; only while a run with [secrets](#secrets) starts |
 | `pid` | of `run.sh`, for stopping |
 | `exit` / `stopped` | the exit code / stopped from the app |
 
@@ -60,8 +109,20 @@ the host. That is how it finds runs again after a restart.
 - Stop closes the session, which signals the script (SIGHUP); what is still there gets SIGTERM, and
   4 seconds later SIGKILL.
 - Attach from a terminal: the copied command, `dcx ssh <host> -t screen -r <session>`. Leave with Ctrl-A D.
+- Ctrl-C ends the script, and the run has the exit code 130.
 - Asked for sessions by itself: only hosts that a script with `runner: screen` uses. Others on request (Remote runs, "Also look on").
 - In Jobs only the start of a remote run shows (`kind: remote-start`).
+
+### Answering a run
+
+Below the output of a run that is alive: a line of text, with or without Enter, and the keys Enter, Ctrl-C and Ctrl-D. Only for `screen`: a job has no terminal, so questions often do not even show, and
+programs that ask for a password want one. On this PC, too, "Inside screen" is the way to have a script that asks.
+
+- **Hidden** masks the box, and sends only while the terminal does not show what is typed (409 otherwise). What is typed before the question would be in the log for good. Without Hidden it is sent in any case.
+- "Waiting for input?" is a guess: no output for 3 seconds, and the last line ends like a question. It switches Hidden on when the line speaks of a password.
+- At most 1000 bytes: a terminal of macOS takes no longer line.
+- On the host the text is in a file of a private folder in `$TMPDIR` or `/tmp` until screen has read it, normally some milliseconds; then `readreg`, `paste`, and the register is emptied. Not `stuff`: its text
+  would be in the process list, and it gives `^`, `\` and `$` a meaning. When the host fails in just that moment, the file stays.
 
 The bash programs are in `SessionScripts.cs`. They go through the input of `bash -s`, so arguments and `env` values are quoted once
 and never appear in a process list of ssh.
@@ -70,7 +131,9 @@ and never appear in a process list of ssh.
 
 | | |
 |---|---|
-| `POST /api/scripts/preview`, `/run` | `{ project, script, args }`; project null = General |
+| `POST /api/scripts/preview`, `/run` | `{ project, script, args }`; project null = General. The preview also takes a `draft`, see [project-model.md](project-model.md#trying-things-out) |
+| `POST /api/scripts/test-run` | the same with a `draft`: runs what is not saved, after the checks of saving it |
 | `GET /api/remote-sessions?host=` | runs and other sessions; empty host = this PC |
 | `POST /api/remote-sessions/follow` | `{ host, session, fromStart }`, answers a `TailInfo` |
+| `POST /api/remote-sessions/input` | `{ host, session, text, enter, hidden }` or `{ host, session, key }` with `enter`, `ctrlC`, `ctrlD`; answers nothing |
 | `POST /api/remote-sessions/stop`, `/remove` | `{ host, session }`, `{ host, sessions }` |

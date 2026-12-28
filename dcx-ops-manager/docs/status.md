@@ -27,7 +27,7 @@ The Databases pages show the state of each target from here, see [mysql.md](mysq
 
 ## What belongs to a project
 
-Its endpoints and services, the databases it lists, the hosts that its log sources, scripts and databases name, and S3 when it is
+Its endpoints and services, the databases it lists, the hosts of its log sources, scripts and databases, and S3 when it is
 configured and the project has a database (its dumps go there). `StatusCatalog` decides (`StatusItem.Projects`). "Check all" on a
 project's page checks these only. An environment with `"deployed": false` is listed with a note.
 
@@ -59,11 +59,11 @@ looked at every 15 seconds. With no page open nothing is checked, and nothing is
 
 ## Config
 
-`environments` of a project, see `config/example.config.json`:
+`environments` of a project, see [project-model.md](project-model.md#types). Edited on the page Environments of the project; **Test** there makes the same check as here:
 
 | Field | |
 |---|---|
-| `name` | `prod`, `dev`, … ; also the column title |
+| `name` | also the column title |
 | `deployed` | default true. false: listed, not checked |
 | `endpoints[].name`, `kind` | a label; `http` or `tcp` |
 | `endpoints[].url` | for `http`. Prefer a route like `/health` over `/` |
@@ -75,6 +75,7 @@ looked at every 15 seconds. With no page open nothing is checked, and nothing is
 | Call | |
 |---|---|
 | `GET /api/status` | the last answers; checks nothing |
+| `POST /api/status/test-endpoint` | an endpoint as in the config, saved or not; answers when it is checked |
 | `POST /api/status/check` | `{ids?, project?, maxAgeSeconds?}`; starts the checks and returns at once, `checking` tells which run |
 
 A new kind of check: a probe that returns a `StatusResult`, and a line in `StatusCatalog`.

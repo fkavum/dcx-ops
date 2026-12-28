@@ -2,8 +2,9 @@ import { Alert, Autocomplete, Button, Checkbox, Group, Modal, MultiSelect, Selec
 import { useMutation } from '@tanstack/react-query'
 import { useState, type ChangeEvent } from 'react'
 import type { AppConfig, MysqlTargetConfig } from '../../api/types'
-import { isProduction } from '../../components/environments'
+import { findEnvironment } from '../../components/environments'
 import { ErrorNote } from '../../components/ErrorNote'
+import { ContainerField } from '../logs/edit/ContainerField'
 import { serverNameOf, testTarget, useTargetChanges, type TargetForm } from './api'
 
 export type TargetStart = Partial<Pick<TargetForm, 'projects' | 'environment' | 'host'>>
@@ -17,13 +18,20 @@ interface TargetDialogProps {
   onClose: () => void
 }
 
+/** "shop-dev" for the database of shop on dev, when that is not in use. */
+function usualName(config: AppConfig, start?: TargetStart) {
+  const name = start?.projects?.length === 1 && start.environment ? `${start.projects[0]}-${start.environment}` : ''
+  return config.mysqlTargets.some((target) => target.name === name) ? '' : name
+}
+
 /** Mounted per opening. */
 export function TargetDialog({ config, target, start, onClose }: TargetDialogProps) {
   const { save } = useTargetChanges()
   const test = useMutation({ mutationFn: testTarget })
+  const isProduction = (name: string, projects: string[]) => findEnvironment(config, name, projects)?.kind === 'production'
   const [port, setPort] = useState(String(target?.port ?? 3306))
   const [form, setForm] = useState({
-    name: target?.name ?? '',
+    name: target?.name ?? usualName(config, start),
     projects: target ? config.projects.filter(({ databases }) => databases.includes(target.name)).map(({ id }) => id) : (start?.projects ?? []),
     environment: target?.environment ?? start?.environment ?? '',
     server: target?.server ?? '',
@@ -34,11 +42,12 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
     database: target?.database ?? '',
     user: target?.user ?? 'root',
     password: '',
-    protected: target?.protected ?? isProduction(start?.environment ?? ''),
+    protected: target?.protected ?? isProduction(start?.environment ?? '', start?.projects ?? []),
   })
   const change = (part: Partial<typeof form>) => {
     setForm((current) => ({ ...current, ...part }))
     test.reset()
+    save.reset()
   }
   const text = (field: 'name' | 'server' | 'container' | 'address' | 'database' | 'user' | 'password') => ({
     value: form[field],
@@ -50,7 +59,10 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
   const toSend = (): TargetForm => ({ ...form, port: Number(port) || 0, password: form.password || null })
   // One that is gone still shows, so that saving does not change it unnoticed.
   const hosts = [...new Set([...config.hosts.filter(({ kind }) => kind === 'remote').map(({ name }) => name), ...(form.host ? [form.host] : [])])]
-  const group = form.environment || form.host || 'local'
+  // Of the chosen projects; without one, of all.
+  const environments = (form.projects.length > 0 ? config.projects.filter(({ id }) => form.projects.includes(id)) : config.projects).flatMap((project) => project.environments)
+  const implied = form.host ? (environments.find(({ host }) => host === form.host)?.name ?? form.host) : 'local'
+  const group = form.environment || implied
 
   return (
     <Modal opened onClose={onClose} title={target ? `Edit ${target.name}` : 'Add a database target'} size="lg" centered>
@@ -81,8 +93,8 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
             <Autocomplete
               label="Environment"
               description="The group it is shown in"
-              placeholder={form.host || 'local'}
-              data={['local', 'dev', 'prod']}
+              placeholder={implied}
+              data={[...new Set(environments.map(({ name }) => name))]}
               value={form.environment}
               onChange={(environment) => change({ environment })}
             />
@@ -98,7 +110,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
               onChange={(mode) => change({ mode: mode === 'direct' ? 'direct' : 'container' })}
             />
             {form.mode === 'container' ? (
-              <TextInput label="Container" withAsterisk description="Its name in docker ps" {...text('container')} />
+              <ContainerField label="Container" withAsterisk description="Its name in docker ps" host={form.host || null} value={form.container} onChange={(container) => change({ container })} />
             ) : (
               <Group gap="xs" wrap="nowrap" align="flex-start">
                 <TextInput flex={1} label="Address" withAsterisk description="As seen from the host" {...text('address')} />
@@ -116,7 +128,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
             checked={form.protected}
             onChange={(event) => change({ protected: event.currentTarget.checked })}
           />
-          {isProduction(group) && !form.protected && (
+          {isProduction(group, form.projects) && !form.protected && (
             <Text c="orange" fz="sm">
               This is a {group} database, and without the lock a dump can be restored over it.
             </Text>

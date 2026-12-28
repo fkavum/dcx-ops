@@ -21,7 +21,7 @@ public sealed class RemoteSessionTests : IDisposable
     public void Names_AreReadableAndSafe()
     {
         var now = new DateTime(2026, 1, 2, 3, 4, 5);
-        Assert.Equal("my-app-build-ios-20260102-030405", RemoteSessionService.NewName("my-app", "Build_iOS", now));
+        Assert.Equal("my-app-big-build-20260102-030405", RemoteSessionService.NewName("my-app", "Big_Build", now));
         Assert.Equal("general-x-20260102-030405", RemoteSessionService.NewName(null, "x", now));
         Assert.Matches(SessionScripts.SessionNamePattern(), RemoteSessionService.NewName("p", new string('a', 200), now));
 
@@ -152,7 +152,7 @@ public sealed class RemoteSessionTests : IDisposable
             new(new OtherHome(home), _app.Runner, new TailService(_app.Runner), jobs, _app.Config);
     }
 
-    private sealed class OtherHome(string home) : ISshCommandBuilder
+    internal sealed class OtherHome(string home) : ISshCommandBuilder
     {
         public bool IsLocal(string? hostName) => true;
 

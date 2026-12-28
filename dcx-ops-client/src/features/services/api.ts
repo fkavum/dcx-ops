@@ -4,17 +4,19 @@ import type { JobInfo } from '../../api/types'
 
 // Twins of the backend's Features/Services/ServiceContracts.cs.
 
-export type StartMode = 'docker' | 'manual'
-
 export interface ServiceStatus {
   name: string
   state: 'stopped' | 'starting' | 'running'
-  origin: 'docker' | 'source' | 'outside' | null
+  origin: 'docker' | 'process' | 'outside' | null
   detail: string | null
   container: string | null
   ports: { port: number; listening: boolean }[]
   jobId: string | null
   sharedWith: string[]
+  /** Ids of the modes it can be started in by itself. */
+  modes: string[]
+  /** It can be stopped by itself although it was started outside the app. */
+  canStopOutside: boolean
 }
 
 export interface ProjectStatus {
@@ -23,7 +25,8 @@ export interface ProjectStatus {
 }
 
 export interface StartRequest {
-  mode: StartMode
+  /** Id of a mode of the project. */
+  mode: string
   service?: string
   args?: Record<string, string>
   ownTerminal?: boolean
@@ -46,6 +49,7 @@ function useAction<T>(project: string, action: 'start' | 'stop') {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (request: T) => api.post<JobInfo>(`/services/${project}/${action}`, request),
+    gcTime: 0, // the request may hold secrets
     onSettled: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: ['services', project] }),

@@ -10,6 +10,7 @@ import { Panel } from '../../components/Panel'
 import { ReposPanel } from '../repos/ReposPanel'
 import { ImportPage } from '../transfer/ImportPage'
 import { TransferPanel } from '../transfer/TransferPanel'
+import { ConversionPanel } from './ConversionPanel'
 import { ProjectsRootPanel } from './ProjectsRootPanel'
 import { S3Panel } from './S3Panel'
 
@@ -72,8 +73,12 @@ function Settings({ config }: GeneralSectionProps) {
             <Anchor component={Link} to="/general/hosts" inherit>
               Hosts / SSH
             </Anchor>
-            ; edit projects, scripts and databases in the file. Changes are picked up without a restart. Before the page changes the file, a
-            copy goes to the folder "backups" next to it.
+            , projects on{' '}
+            <Anchor component={Link} to="/general/projects" inherit>
+              Projects
+            </Anchor>
+            . Each project has a file of its own, in the folder "projects" next to this one or in its repository. Changes in the files are picked up
+            without a restart. Before the page changes one, a copy goes to the folder "backups".
           </Text>
           {warnings.length > 0 && (
             <div>
@@ -90,6 +95,7 @@ function Settings({ config }: GeneralSectionProps) {
         </Stack>
       </Panel>
 
+      <ConversionPanel />
       <TransferPanel />
       <ProjectsRootPanel config={config} />
       <ReposPanel config={config} />

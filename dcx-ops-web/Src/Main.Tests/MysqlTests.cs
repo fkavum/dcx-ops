@@ -59,7 +59,7 @@ public sealed class MysqlTests : IDisposable
         + "--loose-set-gtid-purged=OFF --loose-column-statistics=0";
 
     private const string RestoreOptions = "--binary-mode --default-character-set=utf8mb4 --max-allowed-packet=1G --database=shop";
-    private const string Direct = "--no-defaults --host=10.0.0.5 --port=3307 --protocol=TCP --user=root";
+    private const string Direct = "--no-defaults --host=192.0.2.5 --port=3307 --protocol=TCP --user=root";
     private const string RemoteStart =
         "set -o pipefail; PATH=\"$PATH:/usr/local/mysql/bin:/opt/homebrew/opt/mysql-client/bin\"; IFS= read -r MYSQL_PWD; export MYSQL_PWD; ";
 
@@ -471,8 +471,8 @@ public sealed class MysqlTests : IDisposable
               "mysqlTargets": [
                 { "name": "container-local", "mode": "container", "container": "db", "database": "shop", "password": "{{Password}}" },
                 { "name": "container-remote", "mode": "container", "host": "far", "container": "db", "database": "shop", "password": "{{Password}}" },
-                { "name": "direct-local", "mode": "direct", "address": "10.0.0.5", "port": 3307, "database": "shop", "password": "{{Password}}" },
-                { "name": "direct-remote", "mode": "direct", "host": "far", "address": "10.0.0.5", "port": 3307, "database": "shop", "password": "{{Password}}" },
+                { "name": "direct-local", "mode": "direct", "address": "192.0.2.5", "port": 3307, "database": "shop", "password": "{{Password}}" },
+                { "name": "direct-remote", "mode": "direct", "host": "far", "address": "192.0.2.5", "port": 3307, "database": "shop", "password": "{{Password}}" },
                 { "name": "locked", "mode": "container", "container": "live", "database": "shop", "protected": true },
                 { "name": "alias-of-locked", "mode": "container", "container": "live", "database": "other" }
               ]

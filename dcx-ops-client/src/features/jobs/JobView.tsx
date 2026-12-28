@@ -14,7 +14,7 @@ export function JobView({ jobId }: { jobId: string }) {
     return <ErrorNote error={job.error} />
   }
 
-  const { title, commandLine, state, startedAt, createdAt, endedAt } = job.data
+  const { kind, title, commandLine, state, startedAt, createdAt, endedAt } = job.data
   return (
     <>
       <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -36,7 +36,19 @@ export function JobView({ jobId }: { jobId: string }) {
           {commandLine}
         </Code>
       )}
-      <TerminalPane streamId={jobId} title="Output" onEnd={refresh} />
+      <TerminalPane
+        streamId={jobId}
+        title="Output"
+        onEnd={refresh}
+        footer={
+          kind === 'script' &&
+          !isFinished(state) && (
+            <Text c="dimmed" fz="xs" px="xs" py={4}>
+              This run has no terminal, so it cannot be answered: a script that asks something gets “end of file”. One that runs “Inside screen” can be.
+            </Text>
+          )
+        }
+      />
     </>
   )
 }

@@ -4,9 +4,12 @@ import { DataTable, type Column } from '../../components/DataTable'
 import { FolderField } from '../../components/FolderField'
 import { formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
-import type { Change, ImportPreview, ImportRequest } from './api'
-import { describe } from './describe'
+import type { Change, ExportPart, ImportPreview, ImportRequest } from './api'
+import { ContentsNote } from './ContentsNote'
 import { ReviewList } from './ReviewList'
+
+/** `untouched`: not in the file, so this PC keeps what it has. */
+type RowState = Change | 'untouched'
 
 const systems = { macOs: 'macOS', windows: 'Windows', linux: 'Linux' }
 
@@ -21,14 +24,17 @@ const sectionNames: Record<string, string> = {
   tools: 'Program paths',
 }
 
-const changes: Record<Change, { label: string; color: string }> = {
+const partNames: Record<ExportPart, string> = { sshKeys: 'SSH keys', s3: 'S3 storage' }
+
+const changes: Record<RowState, { label: string; color: string }> = {
   same: { label: 'the same', color: 'gray' },
   new: { label: 'new', color: 'blue' },
   changed: { label: 'replaced', color: 'orange' },
   removed: { label: 'removed', color: 'red' },
+  untouched: { label: 'left out', color: 'gray' },
 }
 
-const ChangeBadge = ({ state }: { state: Change }) => (
+const ChangeBadge = ({ state }: { state: RowState }) => (
   <Badge tt="none" color={changes[state].color}>
     {changes[state].label}
   </Badge>
@@ -37,7 +43,7 @@ const ChangeBadge = ({ state }: { state: Change }) => (
 interface Row {
   id: string
   name: string
-  state: Change
+  state: RowState
   detail: string
 }
 
@@ -60,8 +66,9 @@ export function ImportPreviewPanel({ preview, request, isLooking, isApplying, on
   const options: ImportRequest = { ...request, projectsRoot: root, sshDir, createProjectsRoot: create, keepOtherKeys: keepOthers }
   const mustCreate = !preview.projectsRoot.exists
 
+  const isOmitted = (part: ExportPart) => preview.omitted.some(({ name }) => name === part)
   const rows: Row[] = [
-    ...preview.sections.map((section) => ({
+    ...preview.sections.filter(({ name }) => !(name === 's3' && isOmitted('s3'))).map((section) => ({
       id: section.name,
       name: sectionNames[section.name] ?? section.name,
       state: section.state,
@@ -86,7 +93,13 @@ export function ImportPreviewPanel({ preview, request, isLooking, isApplying, on
       state: keepOthers ? ('same' as const) : ('removed' as const),
       detail: 'Only on this PC',
     })),
-    { id: 'known', name: 'Trusted host keys', state: preview.knownHosts, detail: `${preview.contents.knownHosts} in the file` },
+    ...preview.omitted.map(({ name, effect }) => ({ id: `omitted/${name}`, name: partNames[name], state: 'untouched' as const, detail: effect })),
+    {
+      id: 'known',
+      name: 'Trusted host keys',
+      state: preview.knownHosts,
+      detail: `${preview.contents.knownHosts} in the file${isOmitted('sshKeys') ? '. The ones of this PC stay; only hosts it does not know are added' : ''}`,
+    },
   ]
   const columns: Column<Row>[] = [
     { key: 'name', title: 'What', width: 200, render: (row) => row.name },
@@ -98,7 +111,7 @@ export function ImportPreviewPanel({ preview, request, isLooking, isApplying, on
     <Stack gap="sm">
       <Panel title="2. Folders on this PC" hint={`From ${preview.source.computer}, ${systems[preview.source.os]}, ${formatTime(preview.exportedAt)}`}>
         <Stack gap="sm">
-          <Text fz="sm">{describe(preview.contents)}</Text>
+          <ContentsNote summary={preview.contents} />
           <FolderField
             label="Projects root"
             description={`Where the projects are, or will be. On the other PC: ${preview.projectsRoot.exported}`}
@@ -108,7 +121,9 @@ export function ImportPreviewPanel({ preview, request, isLooking, isApplying, on
           {isCurrent && mustCreate && (
             <Checkbox label="This folder does not exist yet: create it" checked={create} onChange={(event) => setCreate(event.currentTarget.checked)} />
           )}
-          <FolderField label="Folder for the app's ssh keys" description="Not ~/.ssh" placeholder="~/.dcx-ops/ssh" value={sshDir} onChange={setSshDir} />
+          {!preview.sshDirIsFixed && (
+            <FolderField label="Folder for the app's ssh keys" description="Not ~/.ssh" placeholder="~/.dcx-ops/ssh" value={sshDir} onChange={setSshDir} />
+          )}
           {!isCurrent && (
             <Group gap="xs">
               <Button variant="default" disabled={!root.trim() || !sshDir.trim()} loading={isLooking} onClick={() => onLook(options)}>

@@ -1,4 +1,5 @@
-import { Alert, Button, List, Stack, Text } from '@mantine/core'
+import { Alert, Anchor, Button, List, Stack, Text } from '@mantine/core'
+import { Link } from 'react-router-dom'
 import type { AppConfig } from '../../api/types'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
@@ -65,7 +66,17 @@ export function ImportResultPanel({ config, result, isRetrying, onRetry, onResta
           <Stack gap="xs">
             <List fz="sm">
               {result.todo.map((item) => (
-                <List.Item key={item}>{item}</List.Item>
+                <List.Item key={item.text}>
+                  {item.text}
+                  {item.link && (
+                    <>
+                      {' '}
+                      <Anchor component={Link} to={item.link} inherit>
+                        {item.linkTitle}
+                      </Anchor>
+                    </>
+                  )}
+                </List.Item>
               ))}
             </List>
             {result.review.length > 0 && (

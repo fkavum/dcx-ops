@@ -8,5 +8,6 @@ public sealed class LogsModule : IFeatureModule
     {
         services.AddSingleton<LogService>();
         services.AddSingleton<LogGroups>();
+        services.AddSingleton<ContainerList>();
     }
 }

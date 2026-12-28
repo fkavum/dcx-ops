@@ -7,7 +7,7 @@ import { CollapsibleGroup } from '../../components/CollapsibleGroup'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DataTable, type Column } from '../../components/DataTable'
 import { EnvironmentTag } from '../../components/EnvironmentTag'
-import { sortEnvironments } from '../../components/environments'
+import { findEnvironment, sortEnvironments } from '../../components/environments'
 import { formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
 import { stateOf, useCheck, type StatusEntry } from '../status/api'
@@ -65,11 +65,11 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
     databases.length === 0
       ? []
       : environments
-          .filter((environment) => environment.deployed && !targets.some((target) => target.projects.includes(id) && isSame(target.environment, environment.name)))
+          .filter((environment) => environment.deployed && environment.kind !== 'local' && !targets.some((target) => target.projects.includes(id) && isSame(target.environment, environment.name)))
           .map((environment) => ({ id, name, environment: environment.name })),
   )
-  const groups = sortEnvironments([...targets.map(({ environment }) => environment), ...missing.map(({ environment }) => environment)])
-  const hostOf = (environment: string) => config.hosts.find(({ name, kind }) => kind === 'remote' && isSame(name, environment))?.name
+  const groups = sortEnvironments(config, [...targets.map(({ environment }) => environment), ...missing.map(({ environment }) => environment)])
+  const hostOf = (id: string, environment: string) => findEnvironment(config, environment, [id])?.host ?? undefined
 
   const reasonOf = (target: TargetInfo, use: 'browse' | 'dump') => {
     const entry = stateOfTarget(target.name)
@@ -230,7 +230,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
         return (
           <CollapsibleGroup
             key={group}
-            title={<EnvironmentTag name={group} />}
+            title={<EnvironmentTag name={group} projects={project && [project.id]} />}
             count={own.length}
             state={own.length > 0 && <RollUp count={own.length} entries={entriesOf(own)} />}
             opened={!closed.includes(group)}
@@ -244,7 +244,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
                   <Text c="dimmed" fz="sm">
                     {name} is deployed to {environment}, but its database there is not listed.
                   </Text>
-                  <Button size="compact-xs" variant="default" onClick={() => setEditing({ start: { projects: [id], environment, host: hostOf(environment) } })}>
+                  <Button size="compact-xs" variant="default" onClick={() => setEditing({ start: { projects: [id], environment, host: hostOf(id, environment) } })}>
                     Add it…
                   </Button>
                 </Group>

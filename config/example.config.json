@@ -1,5 +1,5 @@
 {
-  // DCX Ops configuration. Copy this file to config/local.config.json (git-ignored) and fill in your own values.
+  // DCX Ops configuration of one PC. Copy this file to config/local.config.json (git-ignored) and fill in your own values.
   // Comments and trailing commas are allowed. The app re-reads the file when it changes; no restart needed.
   // A value that contains CHANGE_ME is reported on General / Settings until it is replaced.
 
@@ -7,8 +7,8 @@
   // the folder, this is the only path to change. Absolute paths and "~/…" work everywhere too. Also on General / Settings.
   "projectsRoot": "~/projects",
 
-  // Machines and git servers. Other sections refer to them by "name"; leaving a "host" out means this PC.
-  // They can be edited on General / Hosts / SSH. Name a server after its environment ("prod", "dev"): logs are grouped by host.
+  // Machines and git servers. Other sections, and the environments and scripts of the projects, refer to them by "name"; leaving a "host"
+  // out means this PC. They can be edited on General / Hosts / SSH.
   "hosts": [
     { "name": "local", "kind": "local" },
     {
@@ -22,108 +22,20 @@
       "projectsRoot": "~/projects", // the projects folder on that host; its script and log paths are relative to it
       "description": "Mobile builds"
     },
-    { "name": "prod", "kind": "remote", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME", "description": "Production server" },
+    { "name": "dev-server", "kind": "remote", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME", "description": "Development server" },
+    { "name": "prod-server", "kind": "remote", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME", "description": "Production server" },
     { "name": "github", "kind": "git", "sshAlias": "github.com-me", "address": "github.com", "user": "git" }
   ],
 
-  // One tab per project.
+  // One tab per project, in this order. The definition of each is in a file of its own, see example.project.json. Projects can be added,
+  // moved and removed on the page; by hand, add the entry here and the file.
   "projects": [
-    {
-      "id": "my-app", // used in URLs and job history: lowercase letters, digits, dashes
-      "name": "My App",
-      "rootPath": "my-app", // relative to projectsRoot; script and log paths on this PC are relative to this folder
-
-      "services": [
-        {
-          "name": "web",
-          "container": "my-app-web-container", // Docker container on this PC, when it runs in Docker
-          "ports": [8080],
-          "logSources": [
-            { "name": "docker", "type": "docker", "container": "my-app-web-container" },
-            // globs allowed; %DATE% becomes today's yyyyMMdd
-            { "name": "manual", "type": "file", "path": "logs/*%DATE%.log" },
-            // with a host: shown in the group of that host's name; without one: in "local"
-            { "name": "prod", "type": "docker", "host": "prod", "container": "my-app-web-container" }
-          ]
-        }
-      ],
-
-      "scripts": [
-        {
-          "id": "run-docker", // unique within the project
-          "name": "Run in Docker",
-          "role": "runDocker", // tool (default) | runDocker | runManual | stop | logs | sync
-          "group": "Run and stop", // heading in the script list; default: chosen from role and host
-          "path": "tools/run-docker.sh",
-          "windowsPath": "tools/run-docker.cmd", // used instead of "path" on Windows
-          "args": [
-            // Each entry is one field of the run form, passed in this order. type: text (default) | choice | flag |
-            // extra (free text, may be several arguments) | fixed (always passes "format", no field).
-            // {projectsRoot} in format, default or choices, and in "env", becomes the projects folder of the machine it runs on.
-            { "name": "no-build", "type": "flag", "format": "--no-build", "default": "false" }
-          ]
-        },
-        { "id": "stop", "name": "Stop", "role": "stop", "path": "tools/stop.sh", "windowsPath": "tools/stop.cmd" },
-        {
-          "id": "release-branch",
-          "name": "Create release branch",
-          "description": "Creates and pushes release/v<version>",
-          "path": "tools/release-branch.sh",
-          "workingDirectory": "tools", // default: the folder the script is in
-          "confirm": true, // ask before running
-          "args": [
-            { "name": "version", "label": "Version", "type": "text", "required": true, "help": "e.g. 1.2.0" },
-            { "name": "only", "type": "text", "format": "--only={value}", "help": "limit to these repos, comma separated" },
-            { "name": "target", "type": "choice", "format": "--target={value}", "choices": ["dev", "prod"], "default": "dev" }
-          ],
-          "env": { "EXAMPLE_TOKEN": "CHANGE_ME" } // values are masked in the UI
-        },
-        {
-          "id": "build-ios",
-          "name": "iOS build",
-          "host": "build-box", // runs there; "path" is relative to that host's projectsRoot
-          "runner": "screen", // process (default, ends with the app) | screen (detached, survives app and connection)
-          "path": "build-scripts/build_ios.sh"
-        }
-      ],
-
-      "databases": ["my-app-local", "my-app-prod"], // names from mysqlTargets
-
-      // The git repositories of the project. "Set up" clones the ones that are not on this PC. General / Settings,
-      // "Read from existing folders" fills these lists from the clones you have.
-      "repos": [
-        {
-          "folder": "my-app", // relative to projectsRoot, not to rootPath
-          "url": "git@github.com-me:CHANGE_ME/my-app.git", // over ssh the app's own key is used; https and folders work too
-          "branch": "main", // checked out after cloning; default: the server's default branch
-          "submodules": false // true: get its submodules too
-        }
-      ],
-      "sharedRepos": ["shared"], // folders of repositories listed under general or another project that this one needs too
-
-      // Where the project is deployed, for the Status pages. Checked from this PC, read only, one request each.
-      "environments": [
-        {
-          "name": "prod",
-          "endpoints": [
-            // http: one GET, and the certificate. Prefer a health or version route. Redirects are not followed.
-            { "name": "api", "kind": "http", "url": "https://api.CHANGE_ME.example.com/health" },
-            // expectedStatus: default any 2xx. A WebSocket route answers a plain GET with 400.
-            { "name": "game ws", "kind": "http", "url": "https://CHANGE_ME.example.com/ws", "expectedStatus": 400 },
-            // tcp: is the port open. Not for MySQL, which blocks a client that connects like this often.
-            { "name": "game tcp", "kind": "tcp", "address": "CHANGE_ME.example.com:9000" }
-          ]
-        },
-        {
-          "name": "dev",
-          "deployed": false, // listed, but not checked until this is true (the default)
-          "endpoints": [{ "name": "api", "kind": "http", "url": "https://dev-api.CHANGE_ME.example.com/health" }]
-        }
-      ]
-    }
+    { "id": "my-app" }, // projects/my-app.json, next to this file; not in git
+    // In a repository, so that it travels with the project: relative to projectsRoot. A folder means dcx-ops.project.json in it.
+    { "id": "my-other-app", "file": "my-other-app/dcx-ops.project.json" }
   ],
 
-  // Scripts that belong to no single project: General / Scripts. Same fields as in a project.
+  // Scripts that belong to no single project: General / Scripts. The fields are those in example.project.json, without "environment".
   "general": {
     "rootPath": ".", // relative to projectsRoot
     "repos": [{ "folder": "shared", "url": "git@github.com-me:CHANGE_ME/shared.git" }], // used by several projects; same fields
@@ -155,12 +67,12 @@
     {
       "name": "my-app-prod",
       "mode": "container",
-      "host": "prod",
+      "host": "prod-server",
       "container": "mysql",
       "database": "my_app",
       "user": "root",
       "password": "CHANGE_ME",
-      "environment": "prod", // the group it is shown in; default: "local" on this PC, else the name of the host
+      "environment": "prod", // name of an environment of its project; default: "local" on this PC, else the one that runs on this host
       "server": "main", // first folder of its dumps, mysql/<server>/<database>/; the same for the local, dev and prod one of a server.
                         // Default: from the container ("shop-mysql-container" is "shop") or the address
       "protected": true // restore is locked

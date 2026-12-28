@@ -12,6 +12,8 @@ const REPLAY_BYTES = 2 * 1024 * 1024
 /** Output kept while paused. Older output is dropped: a paused pane may be forgotten. */
 const PAUSE_BYTES = 8 * 1024 * 1024
 const RECONNECT_MS = 2000
+/** So long without output before an unfinished line counts as a question. */
+const QUESTION_MS = 3000
 
 interface TerminalPaneProps {
   /** A job id or a tail id. */
@@ -24,13 +26,18 @@ interface TerminalPaneProps {
   actions?: ReactNode
   /** Called once with the final state. */
   onEnd?: (status: StreamStatus) => void
+  /** Below the output, also when the pane fills the window. */
+  footer?: ReactNode
+  /** The last line, when nothing came after it for a while and it ends like a question. A guess; null as soon as there is output again. */
+  onQuestion?: (line: string | null) => void
 }
 
 /** Read-only terminal that follows a job or a tail: replays what is there, then goes on live. */
-export function TerminalPane({ streamId, title, height, actions, onEnd }: TerminalPaneProps) {
+export function TerminalPane({ streamId, title, height, actions, onEnd, footer, onQuestion }: TerminalPaneProps) {
   const screen = useRef<HTMLDivElement>(null)
   const view = useRef<{ terminal: Terminal; search: SearchAddon; setPaused: (paused: boolean) => void }>(null)
   const onEndRef = useRef(onEnd)
+  const onQuestionRef = useRef(onQuestion)
   const [status, setStatus] = useState<StreamStatus>()
   const [connection, setConnection] = useState<'open' | 'lost' | 'gone'>('open')
   const [paused, setPaused] = useState(false)
@@ -41,6 +48,7 @@ export function TerminalPane({ streamId, title, height, actions, onEnd }: Termin
 
   useEffect(() => {
     onEndRef.current = onEnd
+    onQuestionRef.current = onQuestion
   })
 
   useEffect(() => {
@@ -67,7 +75,14 @@ export function TerminalPane({ streamId, title, height, actions, onEnd }: Termin
 
     let held: (Uint8Array | string)[] | null = null
     let heldBytes = 0
+    let quiet: number | undefined
+    const listen = () => {
+      onQuestionRef.current?.(null)
+      window.clearTimeout(quiet)
+      quiet = window.setTimeout(() => !held && onQuestionRef.current?.(findQuestion(terminal)), QUESTION_MS)
+    }
     const write = (data: Uint8Array | string) => {
+      listen()
       if (!held) {
         terminal.write(data)
         return
@@ -111,6 +126,8 @@ export function TerminalPane({ streamId, title, height, actions, onEnd }: Termin
             break
           case 'end':
             finished = true
+            window.clearTimeout(quiet)
+            onQuestionRef.current?.(null)
             setStatus(message)
             if (message.error) write(`\x1b[31m${message.error}\x1b[0m\r\n`)
             onEndRef.current?.(message)
@@ -141,12 +158,15 @@ export function TerminalPane({ streamId, title, height, actions, onEnd }: Termin
         held = null
         heldBytes = 0
         waiting.forEach((data) => terminal.write(data))
+        listen()
       },
     }
 
     return () => {
       closed = true
       window.clearTimeout(timer)
+      window.clearTimeout(quiet)
+      onQuestionRef.current?.(null)
       socket.close()
       resize.disconnect()
       terminal.dispose()
@@ -257,9 +277,20 @@ export function TerminalPane({ streamId, title, height, actions, onEnd }: Termin
           {actions}
         </div>
         <div className="terminal-screen" ref={screen} />
+        {footer && <div className="terminal-footer">{footer}</div>}
       </section>
     </>
   )
+}
+
+/** The line the cursor is in, when it ends the way questions do: "Password: ", "Go on? [y/N]". */
+function findQuestion(terminal: Terminal): string | null {
+  const buffer = terminal.buffer.active
+  if (buffer.cursorX === 0) return null
+  let index = buffer.baseY + buffer.cursorY
+  let text = buffer.getLine(index)?.translateToString(true) ?? ''
+  while (index > 0 && buffer.getLine(index)?.isWrapped) text = (buffer.getLine(--index)?.translateToString() ?? '') + text
+  return /[:?>\])]\s*$/.test(text) ? text.trim() : null
 }
 
 function MaximizeIcon({ active }: { active: boolean }) {

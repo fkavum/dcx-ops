@@ -15,16 +15,31 @@ export type Problem =
   | 'login'
   | 'database'
 
+/** What is wrong with one field of a form. */
+export interface FieldError {
+  /** Inside what was sent, as "command.program" or "args[1].default"; "" for all of it, null for something else. */
+  field: string | null
+  /** For people: "services/web/start/docker". */
+  where: string
+  message: string
+}
+
 /** Failed request; `message` is the backend's {"error": …} text and can be shown as it is. */
 export class ApiError extends Error {
   status: number
   /** When it is one of the known ones. */
   problem?: Problem
+  /** For a form that was refused. */
+  fields: FieldError[]
+  /** For something that cannot be removed: what still needs it. */
+  usedBy: string[]
 
-  constructor(status: number, message: string, problem?: Problem) {
+  constructor(status: number, message: string, { problem, fields = [], usedBy = [] }: Partial<Pick<ApiError, 'problem' | 'fields' | 'usedBy'>> = {}) {
     super(message)
     this.status = status
     this.problem = problem
+    this.fields = fields
+    this.usedBy = usedBy
   }
 }
 
@@ -44,17 +59,17 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
 
   const text = await response.text()
   if (!response.ok) {
-    const { message, problem } = readError(text)
-    throw new ApiError(response.status, message ?? `${response.status} ${response.statusText}`, problem)
+    const { message, ...details } = readError(text)
+    throw new ApiError(response.status, message ?? `${response.status} ${response.statusText}`, details)
   }
   return (text ? JSON.parse(text) : undefined) as T
 }
 
-function readError(text: string): { message?: string; problem?: Problem } {
+function readError(text: string): { message?: string; problem?: Problem; fields?: FieldError[]; usedBy?: string[] } {
   try {
     const body = JSON.parse(text)
     // {"error"} is ours; {"errors": {field: [..]}} is what ASP.NET answers when a request body does not bind.
-    return { message: body.error ?? (body.errors && Object.values(body.errors).flat().join(' ')) ?? body.title, problem: body.problem ?? undefined }
+    return { message: body.error ?? (body.errors && Object.values(body.errors).flat().join(' ')) ?? body.title, problem: body.problem ?? undefined, fields: body.fields, usedBy: body.usedBy }
   } catch {
     return {}
   }

@@ -9,7 +9,8 @@ in `Viewer/`) and `Features/S3`, client `features/mysql` (`viewer/`).
 
 - **Projects** are the ones that name the target in their `databases`; the form changes that list. Renaming follows there. Dumps stay where they
   are.
-- **Environment** (`environment`) is the group it is shown in. Empty: `local` on this PC, else the name of the host, as in the logs.
+- **Environment** (`environment`) is the name of an environment of its projects, and the group it is shown in. Empty: `local` on this PC, else the one that runs on the
+  host, else the name of the host. It follows when that environment is renamed.
 - **Server name** (`server`) is the first folder of its dumps, see [Dump](#dump). Give the local, dev and prod target of one server the same.
   Empty: the container without `-container` and `-mysql`, else the address, or the host when that is `127.0.0.1`.
 - An untouched password stays as it is; the page never gets the stored one.

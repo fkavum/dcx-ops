@@ -78,3 +78,103 @@
   gap: 8px;
   min-height: 360px;
 }
+
+.script-editor {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+.script-editor-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.script-editor-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.script-editor-scroll > * {
+  flex-shrink: 0;
+}
+
+.script-editor-scroll > .scripts-output {
+  display: flex;
+  flex: 1 0 320px;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 320px;
+}
+
+/* One under the other, and the page scrolls as a whole. */
+@media (max-width: 1000px) {
+  .script-editor {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .script-editor-scroll {
+    overflow: visible;
+  }
+}
+
+.script-template {
+  padding: 8px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.script-template:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.sortable-list > * + * > .argument-card,
+.sortable-list > * + * > .script-row {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.argument-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+
+.argument-bar:hover,
+.script-row:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.argument-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.argument-sample {
+  overflow: hidden;
+  background: none;
+  color: var(--mantine-color-dimmed);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.argument-body {
+  padding: 4px 12px 14px 30px;
+}
+
+.script-row {
+  padding: 4px 10px 4px 4px;
+}

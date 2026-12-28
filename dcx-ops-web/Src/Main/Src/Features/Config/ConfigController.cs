@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Main.Features.Config;
 
 public sealed record ConfigResponse(
-    EConfigStatus Status, string Path, string ExamplePath, string? Error, IReadOnlyList<string> Warnings, AppConfig Config);
+    EConfigStatus Status, string Path, string ExamplePath, string? Error, IReadOnlyList<string> Warnings, AppConfig Config, IReadOnlyList<ProjectFile> ProjectFiles);
 
 public sealed record ProjectsRootRequest(string Path);
 
@@ -20,9 +20,13 @@ public sealed class ConfigController(IConfigStore configStore, AppPaths paths) :
     {
         ConfigSnapshot snapshot = configStore.Current;
         var response = new ConfigResponse(
-            snapshot.Status, paths.ConfigFile, paths.ExampleConfigFile, snapshot.Error, snapshot.Warnings, snapshot.Config);
+            snapshot.Status, paths.ConfigFile, paths.ExampleConfigFile, snapshot.Error, snapshot.Warnings, snapshot.Config, snapshot.ProjectFiles);
         return new JsonResult(response, SecretMask.JsonOptions);
     }
+
+    /// <summary>What was made of a config of an earlier version; empty when that never happened.</summary>
+    [HttpGet("conversion")]
+    public ConversionReport? GetConversion() => configStore.LastConversion;
 
     [HttpGet("paths")]
     public PathReport GetPaths() => PathReporter.Create(configStore.Config);

@@ -16,4 +16,8 @@ public sealed class ServicesController(ServiceManager services) : ControllerBase
 
     [HttpPost("stop")]
     public Task<JobInfo> Stop(string project, StopRequest request) => services.StopAsync(project, request);
+
+    /// <summary>The command lines of a start or stop, built by the code that runs them; also for a form that is not saved. Runs nothing.</summary>
+    [HttpPost("preview")]
+    public ServicePreview Preview(string project, PreviewRequest request) => services.Preview(project, request);
 }

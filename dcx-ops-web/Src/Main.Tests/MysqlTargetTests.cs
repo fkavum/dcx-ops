@@ -14,10 +14,10 @@ public sealed class MysqlTargetTests : IDisposable
         {
           // mine
           "hosts": [ { "name": "prod", "kind": "remote", "address": "a.example.com", "user": "me" }, { "name": "git", "kind": "git", "address": "g", "user": "git" } ],
-          "projects": [ /* p */ { "id": "shop", "later": 1, "databases": [ "a", "shop-prod" ] }, { "id": "blog" } ],
+          "projects": [ /* p */ { "id": "shop" }, { "id": "blog" } ],
           "mysqlTargets": [
             { "name": "a", "mode": "container", "container": "db", "database": "shop", "password": " secret ", "later": true },
-            { "name": "shop-prod", "mode": "direct", "host": "prod", "address": "10.0.0.5", "port": 3307, "database": "shop", "password": "p2", "protected": true, "environment": "Live" }
+            { "name": "shop-prod", "mode": "direct", "host": "prod", "address": "192.0.2.5", "port": 3307, "database": "shop", "password": "p2", "protected": true, "environment": "Live" }
           ]
         }
         """;
@@ -35,6 +35,8 @@ public sealed class MysqlTargetTests : IDisposable
         _inspector = new MysqlInspector(_app.Config, commands, _app.Runner, _app.Tools, ssh);
         _settings = new TargetSettings(_app.Config, _inspector, commands, new MysqlSessions(_app.Config, ssh, _app.Runner), _app.Runner);
         _app.WriteConfig(Json);
+        _app.WriteProject("shop", """{ "id": "shop", "later": 1, "databases": [ "a", "shop-prod" ] }""");
+        _app.WriteProject("blog", """{ "id": "blog" }""");
     }
 
     public void Dispose() => _app.Dispose();
@@ -69,7 +71,7 @@ public sealed class MysqlTargetTests : IDisposable
         _settings.Save("a", Form with { Name = "b", Projects = ["blog", "shop"] });
         Assert.Equal(["b", "shop-prod"], Config.FindProject("shop")!.Databases);
         Assert.Equal(["b"], Config.FindProject("blog")!.Databases);
-        Assert.Contains("\"later\": 1", Text);
+        Assert.Contains("\"later\": 1", File.ReadAllText(_app.ProjectPath("shop")));
         Assert.Equal(" secret ", Config.FindMysqlTarget("b")!.Password);
 
         _settings.Save("b", Form with { Name = "b", Projects = [] });
@@ -141,8 +143,8 @@ public sealed class MysqlTargetTests : IDisposable
     [Fact]
     public void RemoteTargets_AreReachedThroughTheAppsSsh() // what runs there is the same script as in a local container
     {
-        string script = MysqlBridge.ScriptFor("10.0.0.5", "3307");
-        Assert.StartsWith("exec 3<>\"/dev/tcp/10.0.0.5/3307\"", script);
+        string script = MysqlBridge.ScriptFor("192.0.2.5", "3307");
+        Assert.StartsWith("exec 3<>\"/dev/tcp/192.0.2.5/3307\"", script);
         Assert.DoesNotContain("'", script);
     }
 }

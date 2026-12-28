@@ -3,6 +3,8 @@ using Main.Core.Config;
 using Main.Core.Processes;
 using Main.Core.Streams;
 using Main.Features.Jobs;
+using Main.Features.Projects;
+using Main.Features.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -39,6 +41,7 @@ public sealed class TestApp : IDisposable
     public string Root { get; }
     public AppPaths Paths { get; }
     public ConfigStore Config { get; }
+    public IConfigStore Store => Config;
     public IToolResolver Tools { get; }
     public IProcessRunner Runner { get; }
     public JobService Jobs { get; }
@@ -58,6 +61,18 @@ public sealed class TestApp : IDisposable
     }
 
     public void WriteConfig(string json) => File.WriteAllText(Paths.ConfigFile, json);
+
+    /// <summary>A project in a file of its own, as the config folder has them. The main file must name it.</summary>
+    public void WriteProject(string id, string json)
+    {
+        Directory.CreateDirectory(PathOf("projects"));
+        File.WriteAllText(ProjectPath(id), json);
+    }
+
+    public string ProjectPath(string id) => PathOf($"projects/{id}.json");
+
+    public ProjectEditor NewEditor() => new(Config);
+    public ServiceManager NewServiceManager() => new(Config, Jobs, Runner, Tools, new PortCleaner(Runner, Tools), NewEditor());
 
     /// <summary>An ssh folder that looks set up, with files no ssh could use. For "ssh.dir" in the config.</summary>
     public string FakeSshDir(string name = "ssh-home")

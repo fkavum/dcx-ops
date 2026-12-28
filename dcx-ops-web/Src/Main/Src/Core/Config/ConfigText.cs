@@ -39,6 +39,32 @@ public static class ConfigText
         return Splice(bytes, start..start, $"{newLine}  {JsonSerializer.Serialize(name)}: {text}{(isEmpty ? newLine : ",")}");
     }
 
+    /// <summary>With the comma that belongs to it.</summary>
+    public static string RemoveSection(string json, string name)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        if (FindSection(bytes, name) is not { } value)
+        {
+            return json;
+        }
+
+        int start = FindProperty(bytes, name), end = value.End.Value;
+        int next = end;
+        while (next < bytes.Length && char.IsWhiteSpace((char)bytes[next]))
+        {
+            next++;
+        }
+
+        int before = start - 1;
+        while (before >= 0 && char.IsWhiteSpace((char)bytes[before]))
+        {
+            before--;
+        }
+
+        return next < bytes.Length && bytes[next] == ',' ? Splice(bytes, (before + 1)..(next + 1), "")
+            : Splice(bytes, (bytes[before] == ',' ? before : before + 1)..end, "");
+    }
+
     /// <summary>Changes the fields that <paramref name="source"/> has; a null removes the field, unknown ones stay.</summary>
     public static void Merge(JsonObject target, object source)
     {
@@ -57,6 +83,7 @@ public static class ConfigText
 
     /// <summary>Changes a reference: the text values of all properties called <paramref name="property"/>.</summary>
     /// <param name="section">Only inside this top-level section.</param>
+    /// <returns>The same text when there is nothing to change.</returns>
     public static string ReplaceValues(string json, string property, string from, string to, string? section = null)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(json);
@@ -79,6 +106,10 @@ public static class ConfigText
             }
 
             isProperty = reader.TokenType == JsonTokenType.PropertyName && string.Equals(reader.GetString(), property, StringComparison.OrdinalIgnoreCase);
+            if (reader.TokenType == JsonTokenType.PropertyName && IsUserNames(reader.GetString()!))
+            {
+                reader.Skip();
+            }
         }
 
         // From the end, so that the earlier positions stay right.
@@ -109,7 +140,10 @@ public static class ConfigText
                         found.Add(path);
                     }
 
-                    Search(item.Value, path.Length == 0 ? item.Name : $"{path}/{item.Name}");
+                    if (!IsUserNames(item.Name))
+                    {
+                        Search(item.Value, path.Length == 0 ? item.Name : $"{path}/{item.Name}");
+                    }
                 }
             }
             else if (element.ValueKind == JsonValueKind.Array)
@@ -121,6 +155,24 @@ public static class ConfigText
                 }
             }
         }
+    }
+
+    /// <summary>The names in it are the user's, not fields: an environment variable may be called "host".</summary>
+    private static bool IsUserNames(string property) => property.Equals("env", StringComparison.OrdinalIgnoreCase);
+
+    private static int FindProperty(byte[] bytes, string name)
+    {
+        int found = -1;
+        var reader = NewReader(bytes);
+        reader.Read();
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            found = string.Equals(reader.GetString(), name, StringComparison.OrdinalIgnoreCase) ? (int)reader.TokenStartIndex : found;
+            reader.Read();
+            reader.Skip();
+        }
+
+        return found;
     }
 
     private static Range? FindSection(byte[] bytes, string name)

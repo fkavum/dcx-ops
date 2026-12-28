@@ -5,16 +5,15 @@
 Project / Logs and General / Logs (several projects next to each other). Pick sources, each gets a pane. What is open is
 remembered in the browser. The tag of a pane says which environment it shows; prod is the only red one. A pane holds a tail: it is stopped when the pane is closed or the page is left.
 
-Sources come from `services[].logSources` in the config:
+Sources come from `services[].environments[].logSources` of the project ([project-model.md](project-model.md)). Where one is read follows from its environment:
 
-| Source | On this PC | On a remote host (`host`) |
+| Source | On this PC | On another host |
 |---|---|---|
 | `docker` | `docker logs -f --tail N <container>` | the same over the app's ssh |
 | `file` | `FileFollower` (C#, the same on Mac, Linux and Windows) | `tail -n N -F`, after waiting for a file to exist |
 
-- `path` is relative to the project's folder, or to the `projectsRoot` of the host. It may hold `*`, `?` and a leading `~/`; nothing else is expanded. `%DATE%` is today's `yyyyMMdd`, for a remote file by
-  the host's clock.
-- A local file source also picks up new files that match and the next day's file. A remote one keeps the files it started with:
+- Paths, wildcards and dates: [project-model.md](project-model.md#dates-in-log-paths).
+- A local file source also picks up new files that match and the next day's file. A remote one does so only with `newestOnly`; otherwise it keeps the files it started with:
   use the pane's ↻ after midnight.
 - Remote hosts need `bash` and a `ps` that knows `-o ppid= -p`. A remote follower ends itself about 5 seconds after
   the connection is gone.
@@ -23,20 +22,16 @@ Sources come from `services[].logSources` in the config:
 The button with the four corners, or a double-click on the title, makes any terminal pane fill the window; Esc or the button
 brings it back. The other panes go on underneath. "Whole screen" then also hides the browser.
 
+### Editing sources
+
+**Edit sources** on the Logs page of a project (`logs/edit`, `features/logs/edit`): all sources by environment, with add, edit, order and remove. `?add=<environment>&service=<service>` opens the form
+for a new one. The containers to choose from come from the host when the field is first used; without a list the name is typed. `dates.ts` is the twin of `LogPath.cs`, and recognises the date in the
+name of one day's file. After a new name, open panes follow (`renameOpenLogs`).
+
 ### Groups
 
-The sources are grouped by where they run. `LogGroups.cs` decides, from the `host` of the source; there is no field for it:
+One for each environment of the project, in the order of its definition, also when it has no logs (`LogGroups.cs`). Two environments may be on one host.
 
-| `host` of the source | Group |
-|---|---|
-| none, or a host of kind `local` | `local` |
-| any other | the name of the host |
-
-So name the host of an environment like the environment (`prod`, `dev`): upper and lower case do not matter. When one server holds
-two environments, list it twice in `hosts`, with two names and two `sshAlias`es.
-
-- `local` is always there, `dev` and `prod` when a host or an environment of the project has that name, other environments
-  when the project lists them, and other hosts when the project has a source there.
 - Which groups are closed is remembered in the browser per project, the same under General / Logs.
 - A group whose logs cannot be opened says why: the host is not filled in, the app's ssh is not set up (asked from the backend on every
   look), or the last status check found the host offline or refusing the login. "Check again" repeats that check. A host
@@ -44,47 +39,57 @@ two environments, list it twice in `hosts`, with two names and two `sshAlias`es.
 
 ## Services
 
-Project / Services, this PC only. It uses the scripts with the roles `runDocker`, `runManual` and `stop`.
+Project / Services, this PC only: what the service is in the environment `local`. How things start and stop is configured, see
+[project-model.md](project-model.md#types); nothing about a project is in the code.
 
-**Start.** The shared launcher (a run script with `project.sh` or `project.cmd` next to it) is run with `--terminal=none`: it does
-its checks and writes one script per service to `.run/`, but opens no windows. The app copies those scripts and runs
-each as a job. `LauncherPanes.cs` is the only place that knows their format; it changes three things:
+**Editing.** **Edit services** and **Edit** on a line lead to `services/edit` (`features/services/edit`): services, the ways to start (modes) and how the whole project is stopped. The Services page
+itself only starts and stops. The form of a service shows the command lines of `…/preview` while it is typed. When a project has no way to start yet, the form offers "In Docker" and "From source".
+They are saved together with the service (`newModes`), so a form that is cancelled leaves nothing behind. A mode that nothing uses has no button.
 
-| In the pane script | In the job | Why |
-|---|---|---|
-| interactive shell at the end | removed | the job ends with the service, with its exit code |
-| `trap … kill 0` | removed | it signals the whole process group, which includes DCX Ops |
-| `docker compose up` | `up -d`, then `logs -f` | the containers belong to Docker, not to the job |
+**Start.** A project has modes, each a button. It opens a dialog with the commands that will run and the options of the script, if there is one; nothing starts before **Start** there. A single
+service starts from the menu on its line. In a mode the project starts by one script for all (`modes[].start`), by what each service says for itself (`services[].start`), or both: the script first, then the
+services with a start of their own, in their order.
 
-Any other run script is run as it is, as one job.
+| | Runs as |
+|---|---|
+| launcher | the script writes one script per service, each becomes a job ([contract](project-model.md#the-launcher-contract)). `LauncherScripts.cs` reads them |
+| script | one job for the whole project |
+| service, `compose` | one job: `docker compose up -d`, then `logs -f` |
+| service, `command` | one job: the program |
+
+With a `readyPort` the next service waits until something listens there. `ServiceCommands.cs` builds all command lines, for the run and the preview.
 
 **What survives closing DCX Ops**
 
 | Started | Afterwards |
 |---|---|
 | in Docker | keeps running; follow it again with the Logs button |
-| from source | stops with the app |
+| as a process of a job | stops with the app |
 | in my terminal | not the app's; lives in its window |
 
-**One service.** Starting one also brings up the shared infrastructure (the `infra` pane); a service without a pane of its own, like
-mysql, is that infrastructure. When other services run already, the launcher is run with `--dry-run`, because its port check
-would refuse. Service names in the config must be those in `project.sh`.
+**One service.** By its own start, or by the launcher, which then also brings up its `sharedService`; a service without a script of its own, like a database, is part of that. A mode with a plain script starts only
+the whole project; its services show as "outside the app".
 
-**Stop.** The whole project: the app's jobs first, then the stop script, which leaves the shared database running unless `stop-infra`
-is chosen. One service: its job, or `docker stop <container>`.
+**Stop.** The app's jobs first, except that of a `sharedService`. Then the project's `stop`: a script, a command, or each service on its own, without the containers that other projects use. One
+service: its job, then its `stop`, or `docker stop <container>`. `freePorts` ends what still listens on the ports, except Docker's own processes and the app (`PortCleaner.cs`; needs `lsof` on macOS and Linux).
 
-A run script that is not the shared launcher runs as one job for the whole project. Its services show as "outside the app"; stop them
-with the project's Stop or by cancelling the job.
-
-**In my terminal** runs the launcher as from a shell. The app has no keyboard input, so use it for Flutter hot reload.
+**In my terminal** (`ownTerminal`) runs the script as from a shell. The app has no keyboard input, so use it for hot reload.
 
 **State.** Container state from `docker ps`, otherwise the list of listening ports. Ports are never connected to: MySQL counts
 such probes as failed logins and blocks the address after a while. "Outside the app" is a process on the port that the app did
-not start.
+not start. A service with neither a container nor a port runs as long as the process that the app started for it.
 
 ## API
 
-`POST /api/logs/open` `{project, service, source, lines}` returns a tail. `GET /api/logs/groups` gives the groups of every project
-and asks no host. `GET /api/services/{project}`,
-`POST /api/services/{project}/start` `{mode, service?, args?, ownTerminal?}`, `POST …/stop` `{service?, args?}` return a job; each started service
-is a job of kind `service` with `meta.service` and `meta.mode`.
+| | |
+|---|---|
+| `GET /api/logs/groups` | the environments of every project with their sources; asks no host |
+| `POST /api/logs/open` | `{project, service, environment, source, lines}`, answers a tail |
+| `POST /api/logs/containers` | `{host}`: what `docker ps -a` lists there, for the form. `{problem, containers: [{name, image, status}]}` |
+| `POST /api/logs/test` | is a source there, see [project-model.md](project-model.md#trying-things-out) |
+| `GET /api/services/{project}` | states; `modes` are those a service can be started in by itself |
+| `POST …/start` | `{mode, service?, args?, ownTerminal?}`, answers a job |
+| `POST …/stop` | `{service?, args?}`, answers a job |
+| `POST …/preview` | the command lines, see [project-model.md](project-model.md#trying-things-out) |
+
+Each started service is a job of kind `service` with `meta.service`, `meta.mode` and `meta.runsIn` (`Docker`, `Process`); starting and stopping are `service-start` and `service-stop`.

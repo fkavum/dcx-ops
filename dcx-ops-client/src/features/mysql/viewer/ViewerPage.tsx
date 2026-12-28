@@ -4,7 +4,6 @@ import { useEffect } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/EmptyState'
 import { EnvironmentTag } from '../../../components/EnvironmentTag'
-import { isProduction } from '../../../components/environments'
 import { ErrorNote } from '../../../components/ErrorNote'
 import { Page } from '../../../components/Page'
 import { useAutoCheck, useCheck } from '../../status/api'
@@ -51,7 +50,7 @@ export function ViewerPage({ base }: { base: string }) {
         Databases
       </Anchor>
       {name}
-      {target && <EnvironmentTag name={target.environment} />}
+      {target && <EnvironmentTag name={target.environment} projects={target.projects} />}
       <Badge color="teal" variant="outline" tt="none" title="The server itself refuses changes in these sessions, and only reading statements are sent">
         read-only
       </Badge>
@@ -97,7 +96,7 @@ export function ViewerPage({ base }: { base: string }) {
         </Text>
       )}
       {server.data && target && (
-        <div className={isProduction(target.environment) ? 'viewer production' : 'viewer'}>
+        <div className={target.environmentKind === 'production' ? 'viewer production' : 'viewer'}>
           <ObjectList
             server={server.data}
             database={database}

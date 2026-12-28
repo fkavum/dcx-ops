@@ -18,14 +18,14 @@ interface LogPaneProps {
 }
 
 /** Opens the log on the backend for as long as the pane is on screen. */
-export function LogPane({ source: { project, service, source }, lines, title, tag, hint, onClose }: LogPaneProps) {
+export function LogPane({ source: { project, service, environment, source }, lines, title, tag, hint, onClose }: LogPaneProps) {
   const [tail, setTail] = useState<TailInfo>()
   const [error, setError] = useState<Error>()
   const [round, setRound] = useState(0)
 
   useEffect(() => {
     let closed = false
-    const opening = api.post<TailInfo>('/logs/open', { project, service, source, lines })
+    const opening = api.post<TailInfo>('/logs/open', { project, service, environment, source, lines })
     opening.then(
       (info) => !closed && setTail(info),
       (e: Error) => !closed && setError(e),
@@ -37,7 +37,7 @@ export function LogPane({ source: { project, service, source }, lines, title, ta
       // It would end by itself, but only after a while. Gone already is fine too.
       opening.then(({ id }) => api.delete(`/tails/${id}`)).catch(() => {})
     }
-  }, [project, service, source, lines, round])
+  }, [project, service, environment, source, lines, round])
 
   const label = (
     <span title={hint}>

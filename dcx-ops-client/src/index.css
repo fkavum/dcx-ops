@@ -117,7 +117,7 @@ body,
 }
 
 /* Several panes next to each other: the title matters more. Enter and shift-Enter still go through the matches. */
-@container (max-width: 560px) {
+@container (max-width: 680px) {
   .terminal-find {
     width: 80px;
   }
@@ -132,6 +132,21 @@ body,
   min-height: 0;
   padding: 6px 0 0 8px;
   background: #16181d;
+}
+
+.terminal-footer {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.input-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.secret-input {
+  -webkit-text-security: disc;
 }
 
 .status-dot {
@@ -236,4 +251,58 @@ body,
 
 .setup-steps [data-state='later'] {
   color: var(--mantine-color-dimmed);
+}
+
+/* The line shows where a dragged entry would go. */
+.sortable-list > * {
+  position: relative;
+}
+
+.sortable-list > [data-drop]::before,
+.sortable-list[data-drop-end] > :last-child::after {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--mantine-primary-color-filled);
+  content: '';
+}
+
+.sortable-list > [data-drop]::before {
+  top: -1px;
+}
+
+.sortable-list[data-drop-end] > :last-child::after {
+  bottom: -1px;
+}
+
+.sortable-list > [data-dragged] {
+  opacity: 0.45;
+}
+
+.sortable-handle {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  background: none;
+  color: var(--mantine-color-dimmed);
+  cursor: grab;
+  touch-action: none;
+}
+
+.sortable-handle:hover {
+  background: var(--mantine-color-default-hover);
+  color: var(--mantine-color-text);
+}
+
+.command-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
 }

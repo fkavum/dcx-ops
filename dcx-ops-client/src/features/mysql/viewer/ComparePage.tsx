@@ -98,7 +98,7 @@ function Picker({ title, base, gate, place, targets, projectId, onChange }: Pick
   const others = targets.filter((item) => !own.includes(item))
   const options = (items: TargetInfo[]) => items.map((item) => ({ value: item.name, label: `${item.name} (${item.environment})`, disabled: !!item.browseProblem }))
   return (
-    <Panel title={title} hint={target?.where} actions={target && <EnvironmentTag name={target.environment} />}>
+    <Panel title={title} hint={target?.where} actions={target && <EnvironmentTag name={target.environment} projects={target.projects} />}>
       <Group grow align="flex-start">
         <Select
           label="Target"

@@ -38,7 +38,8 @@ public sealed class ScriptsController(ScriptService scripts) : ControllerBase
 - Services are singletons: core services are too, and there is no per-request state.
 - Do not name a namespace `Main.Features.System`: it hides `System`.
 - Errors: `throw ApiException.BadRequest("…")`, `.NotFound`, `.Conflict`, or `new ApiException(status, "…")`
-  (`Main.Core.Common`). The client gets that status and `{"error": "…"}`, plus `problem` when `ApiException.Problem` is set (see [status.md](status.md)). Any other exception is a 500 with its message.
+  (`Main.Core.Common`). The client gets that status and `{"error": "…"}`, plus `problem` when `ApiException.Problem` is set (see [status.md](status.md)), and `fields` and
+  `usedBy` for a refused change (see [project-model.md](project-model.md#errors)). Any other exception is a 500 with its message.
 - JSON is camelCase, enums are camelCase strings. To write files in the same format use `AppJson.Options` / `.Indented`.
 - Paths: inject `AppPaths`. `DataDir` is `.data` (use a sub folder of your own); `AppPaths.Expand(path, basePath)`
   resolves `~` and relative paths. For a path **from the config** use `ConfigPaths`, see section 2.
@@ -47,24 +48,38 @@ public sealed class ScriptsController(ScriptService scripts) : ControllerBase
 
 ## 2. Config
 
+Two kinds of files: the main one for this PC, and a definition per project. Files, types, the API that changes them and its errors: [project-model.md](project-model.md).
+
 ```csharp
 namespace Main.Core.Config;
 
 public interface IConfigStore
 {
-    ConfigSnapshot Current { get; }        // Status, Config (never null), Error, Warnings
+    ConfigSnapshot Current { get; }        // Status, Config (never null), Error, Warnings, ProjectFiles, Issues (by project id)
     AppConfig Config => Current.Config;
-    AppConfig Update(Func<string, string> edit, Action<AppConfig>? check = null);   // text in, text out
+    AppConfig Update(Func<string, string> edit, Action<AppConfig>? check = null);   // the main file: text in, text out
+    ConfigSnapshot Edit(Action<ConfigDocuments> edit, Action<ConfigSnapshot>? check = null, bool dryRun = false);   // main file and projects
+    ConversionReport? LastConversion { get; }
+}
+
+public sealed class ConfigDocuments        // the texts, inside Edit
+{
+    string Main { get; set; }
+    IReadOnlyList<Entry> Entries { get; }                          // Entry(Id, File)
+    string GetProject(string id);  void SetProject(string id, string text);
+    void ChangeProjects(Func<string, string, string> change);      // (id, text) => text, for every definition on this PC
+    bool Exists(path);  string Read(path);  void Write(path, text);  void Remove(path);   // Remove: to the backups
 }
 ```
 
-Inject `IConfigStore` and read `Config` on every request; the file is re-read when it changed. It holds the **real**
+Inject `IConfigStore` and read `Config` on every request; a file is read again when it changed. It holds the **real**
 secrets: never return a config object from a controller. `GET /api/config` is the masked version for the client.
 
-`Update` changes the file: validated, written in one step, old one kept in `backups/`, in use at once. Change the text with `ConfigText`
-(`GetSection`, `SetSection`, `Merge`, `ReplaceValues`, `FindValues`), which leaves the rest of the file as the user wrote it; never
-serialize the whole `AppConfig`. A secret that comes back from a form goes through `SecretMask.Restore(sent, stored)`: null or the
-mask means "not changed". Examples: `S3Settings`, `SshHostSettings`, `TargetSettings`.
+`Update` and `Edit` begin with what is on disk, one change at a time. The result is validated, all changed files are written or none, the old ones are kept in `backups/`, and it is in use at once.
+Change a text with `ConfigText` (`GetSection`, `SetSection`, `RemoveSection`, `Merge`, `ReplaceValues`, `FindValues`), which leaves the rest of the file as the user wrote it; never
+serialize a whole config object. A secret that comes back from a form goes through `SecretMask.Restore(sent, stored)`: null or the
+mask means "not changed". Examples: `S3Settings`, `SshHostSettings`, `TargetSettings`. Inside a project use `ProjectEditor` (`Features/Projects`), which does all of that and
+follows new names; `DraftScript` and `DraftProject` give it with unsaved fields.
 
 `AppConfig`: `ProjectsRoot`, `Hosts`, `Projects`, `General` (cross-project scripts), `MysqlTargets`, `DatabaseViewer`, `S3` (null when absent), `Ssh`, `Tools`, plus
 
@@ -72,29 +87,32 @@ mask means "not changed". Examples: `S3Settings`, `SshHostSettings`, `TargetSett
 HostConfig? FindHost(string? name);
 ProjectConfig? FindProject(string? id);
 MysqlTargetConfig? FindMysqlTarget(string? name);
-bool IsLocalHost(string? name);            // true for null/empty and for a host of kind Local
+bool IsLocalHost(string? name);                                 // null, empty, a host of kind Local, or "local"
+string? HostOf(ProjectConfig? project, ScriptConfig script);    // null = this PC; throws 400 when its environment has no host
+string? HostOf(EnvironmentConfig environment);                  // the same
+// ProjectConfig: FindEnvironment (any case), FindService, FindMode, FindScript. ServiceConfig: In(environment), Local (never null)
 ```
 
-All types and the meaning of each field: `Core/Config/AppConfig.cs`. Things that are easy to get wrong:
+Things that are easy to get wrong:
 
 - **Paths**: `ConfigPaths.For(config, project, host)` (project null = General, host null = this PC), then `.Resolve(path)`, `.Root`, and
   `.ExpandToken(text)` for `{projectsRoot}` in arguments. Never combine `RootPath` yourself: it is relative.
+- **Where something runs** is `HostOf`, not `script.Host`. An environment's name means nothing; its `Kind` does.
 - S3 is shared: a feature uses `S3Storage` only with names in a folder of its own (dumps: `mysql/`, `MysqlNames.CheckInFolder`).
-- The environment of a MySQL target is `MysqlInspector.EnvironmentOf`, not its field alone.
+- The environment of a MySQL target is `MysqlInspector.EnvironmentOf`, not its field alone: the name of an environment of the projects that list it.
 - To read from a database inside a request use `MysqlSessions.ReadAsync` (`Features/Mysql/Viewer`): a read-only session with limits. Statements of
   the user go through `SqlGuard.Check` first. See [mysql.md](mysql.md).
 - `HostConfig.Alias` is `SshAlias`, or `Name` when that is empty. Use it for ssh.
-- `ScriptArgConfig`: each arg passes at most one argument, in list order. Text and choice: `{value}` in `Format` is
-  replaced, an empty value passes nothing. Flag: `Format` itself is passed when on; `Default` is `"true"`/`"false"`.
-  Fixed: `Format`, always. Extra: free text that becomes several arguments. `ScriptArguments.Build` (`Features/Scripts`) does all of it.
+- `ScriptArgConfig`: `ScriptArguments.Build` (`Features/Scripts`) turns values into arguments, in list order: use it, never `Format` by itself. A format with a space is several
+  arguments (`ArgumentFormat.Words`), and `Multiple` has a value per line (`SplitValues`). An empty value passes nothing; `Default` of a flag is `"true"`/`"false"`. Secrets are not in it: `ScriptArguments.Secrets`
+  gives them as variables, for `ScriptCommand.Secrets` (never into `Env`, which is written to a file for `screen`).
 - `ScriptConfig.WindowsPath` replaces `Path` on Windows, for local scripts. `WorkingDirectory` defaults to the script's folder.
-- `ProjectConfig.Environments` (name, `Deployed`, endpoints) is for the status pages, see [status.md](status.md); its names are also groups of the logs, see
-  [logs-services.md](logs-services.md).
-- `LogSourceConfig.Path` may hold globs and `%DATE%` (today, `yyyyMMdd`).
+- The date in a log path is `LogPath` (`Fill`, `FindProblem`).
 - `RepoConfig.Folder` is relative to `ProjectsRoot`, not to `RootPath`; compare and check folders with `RepoFolder`. `AppConfig.AllRepos()` has them all.
 - Nothing in the core expands or checks those; the feature does.
 
-A new config field: add it to `AppConfig.cs`, `config/example.config.json` and `api/types.ts`. It is exported by itself; when it can hold
+A new field: add it to `AppConfig.cs` or `ProjectConfig.cs`, the example file, `api/types.ts`, and for a project to `ProjectValidator` and [project-model.md](project-model.md#types). The API takes it by
+itself; the entry type of a new list with names needs its key in `FormMerger.Keys`. It is exported by itself; when it can hold
 an absolute path of this PC, add it to `ConfigPortability` (`Features/Transfer`), see [transfer.md](transfer.md). A secret one gets
 `[Secret]` (works on `string` and `Dictionary<string, string>`) and is then masked automatically.
 
@@ -289,19 +307,19 @@ A feature with several sections exports an array: `[ {…}, {…} ] satisfies Se
 
 | Scope | Ids in use, with their order | Component props | URL |
 |---|---|---|---|
-| general | `status` 5, `hosts` 10, `logs` 15, `databases` 20, `scripts` 25, `remote-runs` 28, `jobs` 30, `settings` 40 | `GeneralSectionProps` `{ config }` | `/general/<id>` |
-| project | `status` 5, `services` 10, `logs` 20, `scripts` 30, `databases` 40 | `ProjectSectionProps` `{ config, project }` | `/projects/<projectId>/<id>` |
+| general | `projects` 3, `status` 5, `hosts` 10, `logs` 15, `databases` 20, `scripts` 25, `remote-runs` 28, `jobs` 30, `settings` 40 | `GeneralSectionProps` `{ config }` | `/general/<id>` |
+| project | `status` 5, `services` 10, `logs` 20, `scripts` 30, `databases` 40, `environments` 45, `settings` 50 | `ProjectSectionProps` `{ config, project }` | `/projects/<projectId>/<id>` |
 
 The page is the default export of its file and starts with `<Page title="…">`. It may have its own `<Routes>` below its URL
-(see `features/jobs/JobsPage.tsx`). Page state is separate per project. Only one feature may provide a given id.
+(see `features/jobs/JobsPage.tsx`). A link on such a page works relative to the route it is in. Page state is separate per project. Only one feature may provide a given id.
 
 ## 8. Client building blocks
 
 Requests (`api/client.ts`): `api.get<T>('/scripts')`, `.post<T>(path, body)`, `.put`, `.delete`; paths are relative to `/api`.
-`get` and `post` take an `AbortSignal` as last argument. They throw `ApiError`, whose `message` can be shown as it is. Use TanStack Query for data; keep a feature's types and hooks in
+`get` and `post` take an `AbortSignal` as last argument. They throw `ApiError`, whose `message` can be shown as it is; `fields` and `usedBy` are lists, empty when there is nothing. Use TanStack Query for data; keep a feature's types and hooks in
 its folder. Core types are in `api/types.ts`.
 
-Shared hooks (`api/hooks.ts`): `useConfig()`, `useSystemInfo()`, `useTools()`,
+Changing projects (`api/projects.ts`): `useProjectChange()`, `fieldError`, see [project-model.md](project-model.md#for-editor-pages). Shared hooks (`api/hooks.ts`): `useConfig()`, `useSystemInfo()`, `useTools()`,
 `useJobs({ project, kind, active, limit })` and `useJob(id)` (both poll), `useCancelJob()`, `useRefreshJobs()`.
 
 Components: plain **Mantine** for `Button`, `TextInput`, `Select`, `Switch`, `Badge`, `Modal`, `Group`, `Stack`; compact
@@ -311,13 +329,16 @@ On top of that:
 | Component | Props | Use |
 |---|---|---|
 | `components/Page` | `title, actions, fill, children` | Frame of every section. `fill`: exactly window height, for terminals |
-| `components/FolderField` | `label, description, placeholder, value, onChange` | A folder on this PC: typed or picked from a list |
+| `components/FolderField` | `label, description, placeholder, value, onChange, error, relativeTo, files` | A folder on this PC, or a file: typed or picked from a list. With `relativeTo` (`{base, root}`) the path becomes relative |
+| `components/SaveBar`, `FormDialog`, `useUnsavedChanges`, `MoveButtons`, `LinesField`, `VariablesField` | | Forms, see [project-model.md](project-model.md#for-editor-pages) |
+| `components/SortableList` | `scope, items, keyOf, nameOf, onMove, onLeave, children, empty` | Entries in an order the user gives them, by drag or arrow keys. `children(item, handle)` places the handle; lists with the same `scope` exchange entries |
 | `components/Panel` | `title, hint, actions, flush, children` | Bordered block. `flush` for a table inside |
 | `components/CollapsibleGroup` | `title, count, state, actions, opened, onToggle, children` | One part of a list that opens and closes, several in a `<Panel flush>`. The page keeps `opened` |
-| `components/EnvironmentTag` | `name` | "local", "dev", "prod"; only production is filled red. `components/environments`: `isProduction`, `sortEnvironments` |
+| `components/EnvironmentTag` | `name, projects, look` | An environment in its colour; only the kind production is filled. Looked up in the config, first in `projects` (ids), or given as `look`. `components/environments`: `findEnvironment`, `useEnvironmentLook`, `colorOf`, `sortEnvironments` |
 | `components/DataTable` | `columns, rows, rowKey, onRowClick, empty` | Tables. `Column<T>`: `key, title, render, width, align` |
 | `components/ConfirmDialog` | `opened, title, children, confirmLabel, danger, requireText, onConfirm, onClose` | `requireText`: must be typed first. `onConfirm` may return a promise; an error keeps the dialog open and is shown |
-| `components/TerminalPane` | `streamId, title, height, actions, onEnd` | Live output of a job or tail, with find, pause, clear, reconnect. Its ⛶ button (or a double-click on the title) fills the window, Esc leaves. Fills its parent unless `height` is set |
+| `components/SecretInput` | as `TextInput` | A masked line that no browser or password manager should keep. In the browser keep such a value in component state only: not in a query key, a mutation or the URL |
+| `components/TerminalPane` | `streamId, title, height, actions, onEnd, footer, onQuestion` | Live output of a job or tail, with find, pause, clear, reconnect. Its ⛶ button (or a double-click on the title) fills the window, Esc leaves. Fills its parent unless `height` is set. `footer`: below the output, also in the full window. `onQuestion(line)`: it seems to wait for an answer; null when not |
 | `components/PaneGrid` | `children` | Terminal panes side by side, inside `<Page fill>` |
 | `components/StateBadge` | `state, exitCode` | State of a job or tail |
 | `components/ErrorNote` | `error` | A failed query or mutation; nothing when there is none |
@@ -333,7 +354,7 @@ After starting a job: `navigate('/general/jobs/' + job.id)`, or show `<JobView j
 
 ## 9. Tests
 
-`dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)`, `Config`, `Tools`, `Runner`,
+`dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)` (a project inside it is converted into a file), `WriteProject(id, json)`, `Config`, `Store`, `NewEditor()`, `NewServiceManager()`, `Tools`, `Runner`,
 `Jobs`, `NewJobService()` (as after a restart), `FakeSshDir()` (for `ssh.dir`, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
 through HTTP and the WebSocket. Put a feature's tests in its own file.
 

@@ -173,7 +173,7 @@ public sealed class TransferTests : IDisposable
 
         JsonNode json = JsonNode.Parse(File.ReadAllText(path))!;
         Assert.Equal("dcx-ops-export", json["format"]!.GetValue<string>());
-        Assert.Equal(1, json["version"]!.GetValue<int>());
+        Assert.Equal(2, json["version"]!.GetValue<int>());
         Assert.Equal("sk-3", json["config"]!["s3"]!["secretKey"]!.GetValue<string>());
         Assert.Equal("sshf", json["ssh"]!["alias"]!["name"]!.GetValue<string>());
 
@@ -197,6 +197,226 @@ public sealed class TransferTests : IDisposable
         string preview = await answer.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
         Assert.All(new[] { "pw-1", "ak-2", "sk-3", "tk-4", "PRIVATE KEY" }, secret => Assert.DoesNotContain(secret, preview));
+    }
+
+    // ---- parts left out
+
+    private const string S3Json = """{ "endpoint": "https://sentinel-endpoint.example.com", "region": "sentinel-region", "bucket": "sentinel-bucket", "accessKey": "sentinel-access", "secretKey": "sentinel-secret", "prefix": "sentinel-prefix/", "forcePathStyle": true }""";
+
+    /// <summary>The usual old PC with S3 values that can be searched for, and copies of what is left out in a script's environment.</summary>
+    private async Task SetUpForLeavingOutAsync()
+    {
+        await SetUpOldPcAsync();
+        _old.Files.Config.Edit(files =>
+        {
+            files.Main = ConfigText.SetSection(files.Main, "s3", JsonNode.Parse(S3Json)!);
+            string path = files.ConfigPathOf("app");
+            JsonObject app = ExportService.ParseConfig(files.Read(path)!);
+            app["scripts"]![0]!["env"]!["UPLOAD_SECRET"] = "sentinel-secret";
+            app["scripts"]![0]!["env"]!["DEPLOY_KEY"] = File.ReadAllText(_old.Home.KeyFile("spare"));
+            app["scripts"]![0]!["env"]!["DEPLOY_PUB"] = File.ReadAllText(_old.Home.PublicKeyFile("spare"));
+            files.Write(path, ConfigDocuments.Format(app));
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task WhatIsLeftOut_IsNowhereInTheFile_InAllThreeWaysToExport(bool withoutSshKeys, bool withoutS3)
+    {
+        await SetUpForLeavingOutAsync();
+        List<string> keyText = [], s3Text = ["sentinel-"];
+        foreach (string name in new[] { "work", "spare" })
+        {
+            keyText.AddRange(File.ReadAllLines(_old.Home.KeyFile(name)).Where(line => line.Length > 0));
+            keyText.Add(File.ReadAllText(_old.Home.PublicKeyFile(name)).Split(' ')[1]);
+        }
+
+        HttpClient client = _old.Factory.CreateClient();
+        string query = $"?withoutSshKeys={withoutSshKeys}&withoutS3={withoutS3}";
+        HttpResponseMessage answer = await client.PostAsync($"/api/transfer/export/text{query}", null);
+        string text = (await answer.Content.ReadFromJsonAsync<ExportText>(AppJson.Options))!.Json;
+        ExportResult written = await _old.Export.WriteAsync(new ExportRequest(_old.Files.Root, "less", false, withoutSshKeys, withoutS3));
+
+        foreach (string content in new[] { text, File.ReadAllText(written.Path) })
+        {
+            Assert.All(keyText, line => Assert.Equal(!withoutSshKeys, content.Contains(line)));
+            Assert.All(s3Text, value => Assert.Equal(!withoutS3, content.Contains(value)));
+            JsonObject json = JsonNode.Parse(content)!.AsObject();
+            Assert.Equal(3, json["version"]!.GetValue<int>());
+            Assert.Equal(new[] { withoutSshKeys ? "sshKeys" : "", withoutS3 ? "s3" : "" }.Where(part => part != ""), json["omitted"]!.AsArray().Select(part => part!.ToString()));
+            Assert.Equal(!withoutSshKeys, json["ssh"]!.AsObject().ContainsKey("keys"));
+            Assert.Equal(!withoutS3, json["config"]!.AsObject().ContainsKey("s3"));
+
+            // What stays with the hosts.
+            Assert.Contains("\"key\": \"spare\"", content);
+            Assert.Equal("work", json["ssh"]!["defaultKey"]!.ToString());
+            Assert.Contains("github.com ssh-ed25519", json["ssh"]!["knownHosts"]!.ToString());
+            Assert.Equal("sshf", json["ssh"]!["alias"]!["name"]!.ToString());
+            Assert.Contains("pw-1", content);
+        }
+
+        ExportSummary summary = (await client.GetFromJsonAsync<ExportSummary>($"/api/transfer/export{query}", AppJson.Options))!;
+        Assert.Equal((!withoutS3, withoutSshKeys ? 0 : 2), (summary.S3, summary.Keys.Count));
+        Assert.Equal((withoutSshKeys, withoutS3), (summary.Omitted.Contains("sshKeys"), summary.Omitted.Contains("s3")));
+        Assert.Equal(withoutSshKeys, summary.Review.Any(item => item.Where == "projects/app/scripts/s/env/DEPLOY_KEY"));
+        Assert.Equal(withoutSshKeys, summary.Review.Any(item => item.Where == "projects/app/scripts/s/env/DEPLOY_PUB"));
+        Assert.Equal(withoutS3, summary.Review.Any(item => item.Where == "projects/app/scripts/s/env/UPLOAD_SECRET"));
+        Assert.DoesNotContain(summary.Review, item => item.Where.StartsWith("hosts/"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task LeftOutParts_OnAnEmptyPc_AreLeftToDo(bool withoutSshKeys, bool withoutS3)
+    {
+        await SetUpForLeavingOutAsync();
+        (ImportPreview preview, ImportResult result) = await ImportAsync((await _old.Export.CreateAsync(withoutSshKeys, withoutS3)).ToJson());
+
+        Assert.True(result.Ok, Text(result));
+        Assert.Equal((withoutSshKeys, withoutS3), (preview.Omitted.Any(part => part.Name == "sshKeys"), preview.Omitted.Any(part => part.Name == "s3")));
+        AppConfig config = _new.Files.Config.Current.Config;
+        Assert.Equal(["box", "github"], config.Hosts.Select(host => host.Name));
+        Assert.Equal("spare", config.FindHost("box")!.Key);
+        Assert.Equal("app", Assert.Single(config.Projects).Id);
+        Assert.Equal(withoutSshKeys ? [] : ["spare", "work"], _new.Home.KeyNames());
+        Assert.Equal(withoutS3, config.S3 == null);
+        Assert.Contains("sshf", File.ReadAllText(Path.Combine(_new.UserHome, ".zshrc")));
+        Assert.Contains("github.com ssh-ed25519", File.ReadAllText(_new.Home.KnownHostsFile));
+        Assert.Contains("Host box", File.ReadAllText(_new.Home.ConfigFile));
+
+        Assert.Equal(withoutSshKeys, result.Todo.Any(item => item.Text.StartsWith("box: the ssh key \"spare\"") && item.Link == "/general/hosts"));
+        Assert.Equal(withoutSshKeys, result.Todo.Any(item => item.Text.StartsWith("github: no ssh key yet. The other PC used the key \"work\"")));
+        Assert.Equal(withoutS3, result.Todo.Any(item => item.Link == "/general/settings#s3"));
+        Assert.Equal(withoutS3, result.Todo.Any(item => item.Text.Contains("CHANGE_ME") && item.Text.Contains("UPLOAD_SECRET")));
+        Assert.Equal(withoutSshKeys, result.Steps.Single(step => step.Title == "SSH keys").State == EStepState.Skipped);
+        Assert.Equal(withoutS3, result.Steps.Any(step => step is { Title: "S3 storage", State: EStepState.Skipped }));
+
+        if (withoutSshKeys)
+        {
+            // What the other pages say about it, and that the first key helps the host without one of its own.
+            SshStatus status = _new.Get<SshSetupService>().GetStatus();
+            Assert.Null(status.Error);
+            Assert.True(status.ConfigUpToDate);
+            Assert.Equal(("spare", false), (status.Hosts[0].Key, status.Hosts[0].HasKey));
+            Assert.Contains("\"spare\"", Assert.Throws<ApiException>(() => _new.Get<ISshCommandBuilder>().BuildCommand("box", "true")).Message);
+            await _new.Get<SshKeyService>().GenerateAsync("first");
+            Assert.Equal("first", _new.Home.DefaultKey);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task LeftOutParts_OfAPcThatHasThem_StayAsTheyAre(bool withoutSshKeys, bool withoutS3)
+    {
+        await SetUpForLeavingOutAsync();
+        const string ownS3 = """{ "bucket": "mine", "accessKey": "my-access", "secretKey": "my-secret", "endpoint": "https://my.example.com" }""";
+        _new.Files.WriteConfig($$"""{ "projectsRoot": {{Json(_new.Files.Root)}}, "ssh": { "dir": {{Json(_new.SshDir)}} }, "hosts": [ { "name": "gone", "address": "gone.example.com", "user": "me" } ], "s3": {{ownS3}} }""");
+        await _new.Get<SshKeyService>().GenerateAsync("mine");
+        await _new.Get<SshKeyService>().GenerateAsync("spare"); // another one with a name that the other PC uses too
+        const string trusted = "gone.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n";
+        SshFiles.Write(_new.Home.KnownHostsFile, trusted);
+        Dictionary<string, byte[]> before = new[] { "mine", "mine.pub", "spare", "spare.pub" }.ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(_new.SshDir, name)));
+
+        string text = (await _old.Export.CreateAsync(withoutSshKeys, withoutS3)).ToJson();
+        // Another folder and "do not keep" must not matter for keys that the file does not hold.
+        ImportRequest request = _new.Request(text) with { SshDir = withoutSshKeys ? _new.Files.PathOf("elsewhere") : _new.SshDir };
+        (ImportPreview preview, ImportResult result) = await ImportAsync(text, request);
+
+        Assert.True(result.Ok, Text(result));
+        AppConfig config = _new.Files.Config.Current.Config;
+        Assert.Equal(["box", "github"], config.Hosts.Select(host => host.Name));
+        Assert.Equal(withoutSshKeys, preview.SshDirIsFixed);
+        if (withoutSshKeys)
+        {
+            Assert.Empty(preview.OtherKeys);
+            Assert.Equal(EChange.New, preview.KnownHosts);
+            Assert.Equal(["mine", "spare"], _new.Home.KeyNames());
+            Assert.All(before, file => Assert.Equal(file.Value, File.ReadAllBytes(Path.Combine(_new.SshDir, file.Key))));
+            Assert.Equal((_new.SshDir, "mine"), (config.Ssh.Dir, config.Ssh.DefaultKey));
+            Assert.False(Path.Exists(_new.Files.PathOf("elsewhere")));
+            string knownHosts = File.ReadAllText(_new.Home.KnownHostsFile);
+            Assert.StartsWith(trusted, knownHosts);
+            Assert.Contains("github.com ssh-ed25519", knownHosts);
+            Assert.DoesNotContain(result.Todo, item => item.Text.Contains("ssh key"));
+        }
+        else
+        {
+            Assert.Equal(["spare", "work"], _new.Home.KeyNames());
+        }
+
+        JsonNode s3 = ExportService.ParseConfig(File.ReadAllText(_new.Files.Paths.ConfigFile))["s3"]!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(withoutS3 ? ownS3 : S3Json), s3));
+        Assert.DoesNotContain(result.Todo, item => item.Link == "/general/settings#s3");
+
+        (preview, result) = await ImportAsync(text, request);
+        Assert.All(preview.Sections, section => Assert.Equal(EChange.Same, section.State));
+        Assert.Equal(EChange.Same, preview.KnownHosts);
+        Assert.Null(result.BackupDir);
+        Assert.DoesNotContain(result.Steps.Where(step => step.Title != "SSH config"), step => step.State == EStepState.Done);
+    }
+
+    [Theory]
+    [InlineData("ssh", false)]
+    [InlineData("ssh", true)]
+    [InlineData("keys", false)]
+    [InlineData("keys", true)]
+    [InlineData("knownHosts", false)]
+    [InlineData("knownHosts", true)]
+    [InlineData("s3", false)]
+    [InlineData("s3", true)]
+    public async Task PartsThatAreMissingOrNull_CountAsLeftOut(string part, bool isNull)
+    {
+        await SetUpForLeavingOutAsync();
+        _new.Files.WriteConfig($$"""{ "ssh": { "dir": {{Json(_new.SshDir)}} }, "s3": { "bucket": "mine" } }""");
+        await _new.Get<SshKeyService>().GenerateAsync("mine");
+        SshFiles.Write(_new.Home.KnownHostsFile, "mine\n");
+        JsonObject json = JsonNode.Parse(File.ReadAllText(await ExportAsync()))!.AsObject();
+        JsonObject parent = part switch { "ssh" => json, "s3" => json["config"]!.AsObject(), _ => json["ssh"]!.AsObject() };
+        Assert.True(parent.Remove(part));
+        if (isNull)
+        {
+            parent[part] = null;
+        }
+
+        (_, ImportResult result) = await ImportAsync(json.ToJsonString());
+
+        Assert.True(result.Ok, Text(result));
+        bool keysStay = part is "ssh" or "keys";
+        Assert.Equal(keysStay ? ["mine"] : ["spare", "work"], _new.Home.KeyNames());
+        Assert.Equal(part == "s3" ? "mine" : "sentinel-bucket", _new.Files.Config.Current.Config.S3!.Bucket);
+        Assert.Equal(part != "s3" && (keysStay || part == "knownHosts"), File.ReadAllText(_new.Home.KnownHostsFile).StartsWith("mine\n"));
+    }
+
+    [Fact]
+    public async Task AFullExport_StaysReadableForOlderApps_AndSaysWhenThereIsNoS3()
+    {
+        await SetUpOldPcAsync();
+        ExportFile full = await _old.Export.CreateAsync();
+        Assert.Equal(2, full.Version);
+        Assert.DoesNotContain("\"omitted\"", full.ToJson());
+
+        _old.Files.WriteConfig($$"""{ "ssh": { "dir": {{Json(_old.SshDir)}} } }""");
+        string text = (await _old.Export.CreateAsync()).ToJson();
+        Assert.Equal("s3", JsonNode.Parse(text)!["empty"]![0]!.ToString());
+        _new.Files.WriteConfig($$"""{ "ssh": { "dir": {{Json(_new.SshDir)}} }, "s3": { "bucket": "mine" } }""");
+        (ImportPreview preview, ImportResult result) = await ImportAsync(text);
+        Assert.True(result.Ok, Text(result));
+        Assert.Empty(preview.Omitted);
+        Assert.Null(_new.Files.Config.Current.Config.S3); // the import replaces everything, also with nothing
+    }
+
+    /// <summary>As text; with a request of its own, the text in it is used.</summary>
+    private async Task<(ImportPreview Preview, ImportResult Result)> ImportAsync(string text, ImportRequest? request = null)
+    {
+        request ??= _new.Request("{}") with { Content = text };
+        ImportPreview preview = await _new.Import.PreviewAsync(request);
+        Assert.Empty(preview.Problems);
+        return (preview, await _new.Import.ApplyAsync(request with { Fingerprint = preview.Fingerprint }));
     }
 
     // ---- pasted
@@ -318,14 +538,15 @@ public sealed class TransferTests : IDisposable
     public void FromWindowsToAMac_SeparatorsChange_AndProgramPathsStayBehind()
     {
         List<ReviewItem> review = [];
-        JsonObject exported = ExportService.ParseConfig(WindowsConfig);
+        ConfigConversion.Result converted = ConfigConversion.Convert(WindowsConfig, _ => false, DateTime.UtcNow); // it is of an earlier version
+        JsonObject exported = ExportFile.Assemble(ExportService.ParseConfig(converted.Main), converted.Projects.Select(project => new ExportedProject(project.Key, project.Value)));
         JsonObject adapted = ConfigPortability.Adapt(
             exported, "~/work", "~/.dcx-ops/ssh", "~/.dcx-ops/ssh", (JsonObject)JsonNode.Parse("""{ "bash": "/my/bash" }""")!, false, path => path == @"D:\mysql.exe", review);
 
         AppConfig config = ExportService.ToConfig(adapted);
         ProjectConfig app = config.Projects[0];
         Assert.Equal(("~/work", "group/app", "group/app", "x/y"), (config.ProjectsRoot, app.RootPath, app.Repos[0].Folder, app.SharedRepos[0]));
-        Assert.Equal(("tools/run.sh", @"tools\run.cmd", "logs/*.log"), (app.Scripts[0].Path, app.Scripts[0].WindowsPath, app.Services[0].LogSources[0].Path));
+        Assert.Equal(("tools/run.sh", @"tools\run.cmd", "logs/*.log"), (app.Scripts[0].Path, app.Scripts[0].WindowsPath, app.Services[0].Local.LogSources[0].Path));
         Assert.Equal((@"C:\own\b.sh", @"odd\name.sh"), (app.Scripts[1].Path, app.Scripts[2].Path));
         Assert.Equal(["bash", "mysql"], config.Tools.Keys.Order());
         Assert.Equal("tools/docker", Assert.Single(review).Where);
@@ -358,6 +579,76 @@ public sealed class TransferTests : IDisposable
 
         Assert.True(result.Ok, Text(result));
         Assert.Equal(original, File.ReadAllText(_new.Home.KeyFile("work")));
+    }
+
+    // ---- projects in files of their own
+
+    [Fact]
+    public async Task VersionOne_IsStillImported()
+    {
+        const string old = """
+            { "format": "dcx-ops-export", "version": 1, "source": { "os": "macOs", "osDescription": "", "computer": "old", "projectsRoot": "/Users/me/work" },
+              "ssh": { "defaultKey": null, "keys": [], "knownHosts": "", "alias": null },
+              "config": { "projectsRoot": "/Users/me/work", "hosts": [ { "name": "prod", "address": "p.example", "user": "me" } ],
+                "projects": [ { "id": "shop", "name": "Shop", "rootPath": "shop", "later": 1, "environments": [ { "name": "prod" } ],
+                  "services": [ { "name": "web", "container": "c", "ports": [1], "logSources": [ { "name": "far", "host": "prod", "container": "c" } ] } ],
+                  "scripts": [ { "id": "up", "role": "runDocker", "path": "up.sh" } ] } ] } }
+            """;
+        ImportRequest request = _new.Request(old);
+        ImportPreview preview = await _new.Import.PreviewAsync(request);
+        Assert.Equal((1, 1), (preview.Contents.Projects, preview.Contents.Scripts));
+        ImportResult result = await _new.Import.ApplyAsync(request with { Fingerprint = preview.Fingerprint });
+
+        Assert.True(result.Ok, Text(result));
+        ProjectConfig shop = Assert.Single(_new.Files.Config.Current.Config.Projects);
+        Assert.Equal(("c", "far", "prod", "docker"), (shop.Services[0].Local.Container, shop.Services[0].In("prod")!.LogSources[0].Name, shop.FindEnvironment("prod")!.Host, shop.Modes[0].Id));
+        Assert.Contains("\"later\"", File.ReadAllText(_new.Files.ProjectPath("shop")));
+        Assert.DoesNotContain("services", File.ReadAllText(_new.Files.Paths.ConfigFile));
+    }
+
+    [Fact]
+    public async Task RepositoryDefinitions_ComeAlong_AsACopyUntilTheRepositoryIsThere()
+    {
+        Directory.CreateDirectory(_old.Files.PathOf("shop"));
+        const string definition = """{ "id": "shop", "name": "Shop", "rootPath": "shop", "repos": [ { "folder": "shop", "url": "u" } ], "later": { "a": 1 } }""";
+        File.WriteAllText(_old.Files.PathOf("shop/dcx-ops.project.json"), definition);
+        _old.Files.WriteConfig($$"""
+            { "projectsRoot": {{Json(_old.Files.Root)}}, "ssh": { "dir": {{Json(_old.SshDir)}} },
+              "projects": [ { "id": "plain", "note": 1 }, { "id": "shop", "file": "shop/dcx-ops.project.json" } ] }
+            """);
+        _old.Files.WriteProject("plain", """{ "id": "plain", "name": "Plain", "rootPath": "plain" }""");
+        // This one is only on the new PC.
+        _new.Files.WriteConfig($$"""{ "ssh": { "dir": {{Json(_new.SshDir)}} }, "projects": [ { "id": "gone" } ] }""");
+        _new.Files.WriteProject("gone", """{ "id": "gone" }""");
+        ImportRequest request = _new.Request(await ExportAsync());
+
+        ImportPreview preview = await _new.Import.PreviewAsync(request);
+        Assert.Contains(preview.Review, item => item.Where == "projects/shop" && item.Note.Contains("copy"));
+        Assert.Equal(["gone"], preview.Sections.Single(section => section.Name == "projects").Removed);
+        ImportResult result = await _new.Import.ApplyAsync(request with { Fingerprint = preview.Fingerprint });
+
+        Assert.True(result.Ok, Text(result));
+        ConfigSnapshot snapshot = _new.Files.Config.Current;
+        Assert.Equal(["Plain", "Shop"], snapshot.Config.Projects.Select(project => project.Name));
+        Assert.Equal([EProjectFileState.Ok, EProjectFileState.Copy], snapshot.ProjectFiles.Select(file => file.State));
+        Assert.False(Directory.Exists(Path.Combine(_new.Root, "shop"))); // or it could not be cloned
+        Assert.Contains("\"note\"", File.ReadAllText(_new.Files.Paths.ConfigFile));
+        Assert.False(File.Exists(_new.Files.ProjectPath("gone")));
+        Assert.True(File.Exists(Path.Combine(result.BackupDir!, "projects", "gone.json")));
+        ImportResult again = await _new.Import.ApplyAsync(request with { Fingerprint = preview.Fingerprint });
+        Assert.Equal(EStepState.Unchanged, again.Steps.Single(step => step.Title == "Config").State);
+
+        // The repository arrives, with a newer version.
+        Directory.CreateDirectory(Path.Combine(_new.Root, "shop"));
+        File.WriteAllText(Path.Combine(_new.Root, "shop/dcx-ops.project.json"), definition.Replace("\"Shop\"", "\"Shop 2\""));
+        Assert.Equal("Shop 2", _new.Files.Config.Current.Config.FindProject("shop")!.Name);
+        Assert.Equal(EProjectFileState.Ok, _new.Files.Config.Current.ProjectFiles[1].State);
+        Assert.Contains((await _new.Import.PreviewAsync(request)).Review, item => item.Note.Contains("another version"));
+
+        // Round trip: what the new PC exports is the same again.
+        ExportFile back = await _new.Export.CreateAsync();
+        Assert.Equal(2, back.Version);
+        Assert.Equal(["plain", "shop"], back.Projects.Select(project => project.Id));
     }
 
     // ---- helpers
@@ -412,7 +703,7 @@ public sealed class TransferTests : IDisposable
         public WebApplicationFactory<Program> Factory { get; }
         public string UserHome => Files.PathOf("home");
         public string SshDir => Files.PathOf("ssh dir");
-        public string Root => Files.PathOf("projects");
+        public string Root => Files.PathOf("work");
         public SshHome Home => SshHome.Of(Files.Config.Current.Config);
         public ExportService Export => Get<ExportService>();
         public ImportService Import => Get<ImportService>();

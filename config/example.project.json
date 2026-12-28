@@ -1,0 +1,182 @@
+{
+  // The definition of one project. It is config/projects/<id>.json, named in "projects" of the main config, or a file in a repository of the
+  // project (dcx-ops.project.json): then everybody who pulls it has it. Comments and trailing commas are allowed.
+  // All fields: dcx-ops-manager/docs/project-model.md. What is left out has a default.
+  "id": "my-app", // used in URLs and job history: lowercase letters, digits, dashes
+  "name": "My App",
+  "description": "A shop with a game in it",
+  "rootPath": "my-app", // relative to projectsRoot; script, log and start paths on this PC are relative to this folder
+
+  // Where the project runs. The order is that of the pages.
+  "environments": [
+    { "name": "local", "kind": "local" }, // this PC: always there, cannot be removed or renamed
+    {
+      "name": "dev",
+      "kind": "development", // local | development | staging | production | other: decides the colour, not the name
+      "host": "dev-server", // name from "hosts" of the main config; two environments may share one; "local" is this PC
+      "deployed": false, // listed, but its endpoints are not checked until this is true (the default)
+      "endpoints": [{ "name": "api", "kind": "http", "url": "https://dev-api.example.com/health" }]
+    },
+    {
+      "name": "prod",
+      "kind": "production", // shown in red
+      "color": "red", // only to choose another one: gray red pink grape violet indigo blue cyan teal green lime yellow orange
+      "host": "prod-server",
+      // For the Status pages. Checked from this PC, read only, one request each.
+      "endpoints": [
+        // http: one GET, and the certificate. Prefer a health or version route. Redirects are not followed.
+        { "name": "api", "kind": "http", "url": "https://api.example.com/health" },
+        // expectedStatus: default any 2xx. A WebSocket route answers a plain GET with 400.
+        { "name": "game ws", "kind": "http", "url": "https://example.com/ws", "expectedStatus": 400 },
+        // tcp: is the port open. Not for MySQL, which blocks a client that connects like this often.
+        { "name": "game tcp", "kind": "tcp", "address": "example.com:9000" }
+      ]
+    }
+  ],
+
+  // The runnable parts of the project.
+  "services": [
+    {
+      "name": "web",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "my-app-web", // Docker container there, when it runs in Docker
+          "ports": [8080],
+          "logSources": [
+            { "name": "docker", "type": "docker" }, // the container above, or a "container" of its own
+            // * and ? are allowed. %DATE% is today as yyyyMMdd, %DATE:yyyy-MM-dd% another order: the next day's file is picked up.
+            { "name": "file", "type": "file", "path": "logs/web-%DATE:yyyy-MM-dd%*.log", "newestOnly": true } // default: all that match
+          ]
+        },
+        // On another host the path starts at its projectsRoot.
+        { "environment": "prod", "container": "my-app-web", "logSources": [{ "name": "docker", "type": "docker" }] }
+      ],
+      // How to start it on this PC, for each mode below.
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose", // docker compose up -d, then its logs
+          "compose": { "files": ["docker-compose.yml"], "projectName": "my-app", "service": "web", "envFile": ".env.local", "build": true, "workingDirectory": "docker" }
+        },
+        {
+          "mode": "source",
+          "kind": "command", // a program that stays in the foreground, as a job
+          "command": { "program": "dotnet", "args": ["run", "--no-launch-profile"], "workingDirectory": "web", "env": { "PORT": "8080" } },
+          "readyPort": 8080, // starting the whole project goes on with the next service when this port is open
+          "readySeconds": 90
+        }
+      ],
+      "stop": { "kind": "composeStop" } // job (default) | composeStop | composeDown | command; "freePorts": true ends what is left on its ports
+    },
+    {
+      "name": "client",
+      "environments": [{ "environment": "local", "ports": [8081] }],
+      // "shell" is a line for bash, in place of "program" and "args".
+      "start": [{ "mode": "source", "kind": "command", "command": { "shell": "npm install && npm run dev", "workingDirectory": "client" } }]
+    }
+  ],
+
+  // The ways to start the project: buttons on its Services page.
+  "modes": [
+    { "id": "docker", "name": "In Docker", "runsIn": "docker" },
+    { "id": "source", "name": "From source", "runsIn": "process" },
+    {
+      "id": "launcher",
+      "name": "With our own launcher",
+      "runsIn": "process",
+      // One script for all services. kind script: it runs as it is, as one job. kind launcher: it only writes one script per service, and the
+      // app runs each of those as a job.
+      "start": {
+        "kind": "launcher",
+        "script": "run-all", // id of a script below
+        "ownTerminal": true, // it can also open terminal windows itself
+        "omitArgs": ["windows"], // arguments of the script that the app decides about
+        "launcher": {
+          "runArgs": ["--write-only"], // passed in addition: write the scripts, open nothing
+          "addArgs": ["--write-only", "--no-port-check"], // passed instead, when one service is added to others that run
+          "outputFolder": "tmp/launch", // relative to the folder of the launcher
+          "files": "{number}-{service}", // their names, with the launcher's extension
+          "endLine": "# window", // this line and what follows it is only for a terminal window
+          "windowsEndLine": "rem window",
+          "dropLines": ["trap "], // lines that begin like this are left out
+          "sharedService": "base", // always started too, and left alone by Stop: other projects use it
+          "markerFiles": [] // when none of these is next to the script, it runs as with kind script
+        }
+      }
+    }
+  ],
+
+  // How the whole project is stopped, after the app's own jobs. Without it: every service on its own.
+  "stop": { "kind": "script", "script": "stop", "freePorts": false, "note": "The database keeps running, unless you choose otherwise below." },
+
+  "scripts": [
+    {
+      "id": "run-all", // unique within the project
+      "name": "Run everything",
+      "group": "Run and stop", // heading in the script list
+      "path": "tools/run-all.sh",
+      "windowsPath": "tools/run-all.cmd", // used instead of "path" on Windows
+      "args": [
+        // Each entry is one field of the run form, passed in this order. type: text (default) | number | choice | flag |
+        // extra (free text, may be several arguments) | fixed (always passes "format", no field) | secret.
+        // {projectsRoot} in format, default or choices, and in "env", becomes the projects folder of the machine it runs on.
+        { "name": "windows", "type": "choice", "choices": ["auto", "tabs", "panes"], "format": "--windows={value}", "default": "auto" },
+        { "name": "no-build", "type": "flag", "format": "--no-build", "default": "false" }
+      ]
+    },
+    {
+      "id": "stop",
+      "name": "Stop",
+      "group": "Run and stop",
+      "path": "tools/stop.sh",
+      "args": [{ "name": "database", "type": "flag", "format": "--with-database", "help": "also stop the database" }]
+    },
+    {
+      "id": "tag-release",
+      "name": "Tag a release",
+      "description": "Creates and pushes the tag v<version>",
+      "group": "Release",
+      "service": "web", // the service it is about, for information
+      "path": "tools/tag-release.sh",
+      "workingDirectory": "tools", // default: the folder the script is in
+      "confirm": true, // ask before running
+      "args": [
+        { "name": "version", "label": "Version", "type": "text", "required": true, "help": "e.g. 1.2.0" },
+        { "name": "dry-run", "type": "flag", "format": "--dry-run", "default": "true", "help": "only report; switch off to really do it" },
+        { "name": "retries", "type": "number", "format": "--retries={value}", "min": 0, "max": 10, "default": "3" },
+        { "name": "yes", "type": "fixed", "format": "--yes" }, // always passed, not in the form
+        // "choiceLabels": shown instead of the value. A space in "format" makes two arguments: --channel beta.
+        { "name": "channel", "type": "choice", "format": "--channel {value}", "choices": ["beta", "stable"], "choiceLabels": { "beta": "Testers", "stable": "Everybody" } },
+        // "multiple": several values. With a separator --only=web,api, without one --only=web --only=api.
+        { "name": "only", "type": "choice", "format": "--only={value}", "choices": ["web", "api", "game"], "multiple": true, "separator": "," },
+        // "secret": a masked field, given to the script as this environment variable. Never stored, so it has no default.
+        { "name": "signing password", "type": "secret", "variable": "SIGNING_PASSWORD", "help": "empty: the script asks" },
+        { "name": "more", "type": "extra", "help": "passed on; split like in a shell, quotes work" }
+      ],
+      "env": { "RELEASE_TOKEN": "abc" } // values are masked in the UI
+    },
+    {
+      "id": "mobile-build",
+      "name": "Mobile build",
+      "host": "build-box", // runs there; "path" is relative to that host's projectsRoot
+      "runner": "screen", // process (default, ends with the app) | screen (detached, survives app and connection)
+      "path": "my-app/tools/mobile-build.sh"
+    },
+    { "id": "clear-cache", "name": "Clear the cache", "environment": "prod", "confirm": true, "path": "/srv/my-app/clear-cache.sh" } // on the host of that environment
+  ],
+
+  "databases": ["my-app-local", "my-app-prod"], // names from mysqlTargets of the main config
+
+  // The git repositories of the project. "Set up" clones the ones that are not on this PC. General / Settings, "Read from existing folders"
+  // fills these lists from the clones you have.
+  "repos": [
+    {
+      "folder": "my-app", // relative to projectsRoot, not to rootPath
+      "url": "git@github.com-me:CHANGE_ME/my-app.git", // over ssh the app's own key is used; https and folders work too
+      "branch": "main", // checked out after cloning; default: the server's default branch
+      "submodules": false // true: get its submodules too
+    }
+  ],
+  "sharedRepos": ["shared"] // folders of repositories listed under general or another project that this one needs too
+}

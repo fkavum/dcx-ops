@@ -1,5 +1,5 @@
 import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { AppConfig } from '../../api/types'
 import { DataTable, type Column } from '../../components/DataTable'
 import { ErrorNote } from '../../components/ErrorNote'
@@ -12,10 +12,12 @@ interface RepoListProps {
   repos: RepoInfo[]
   /** Leaves out the column with the project they belong to. */
   hideProject?: boolean
+  /** More buttons at the end of a line. */
+  actions?: (repo: RepoInfo) => ReactNode
 }
 
 /** Repositories with their state and "Set up", and the output of the one that was opened. */
-export function RepoList({ config, repos, hideProject }: RepoListProps) {
+export function RepoList({ config, repos, hideProject, actions }: RepoListProps) {
   const setUp = useSetUp()
   const [opened, setOpened] = useState<{ folder: string; jobId: string }>()
   const [follow, setFollow] = useState(true)
@@ -71,7 +73,7 @@ export function RepoList({ config, repos, hideProject }: RepoListProps) {
     { key: 'state', title: 'On this PC', width: 210, render: (repo) => <State repo={repo} /> },
     {
       key: 'action',
-      width: 150,
+      width: actions ? 260 : 150,
       align: 'right',
       render: (repo) => (
         <Group gap="xs" justify="flex-end" wrap="nowrap">
@@ -85,6 +87,7 @@ export function RepoList({ config, repos, hideProject }: RepoListProps) {
               {repo.jobId ? 'Try again' : 'Set up'}
             </Button>
           )}
+          {actions?.(repo)}
         </Group>
       ),
     },

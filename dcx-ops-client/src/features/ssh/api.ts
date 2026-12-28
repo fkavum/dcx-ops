@@ -115,6 +115,9 @@ export function useSshChanges() {
     client.setQueryData(statusKey, status)
     // Hosts and key names are in the app config, which other pages show too.
     void client.invalidateQueries({ queryKey: ['config'] })
+    void client.invalidateQueries({ queryKey: ['ssh', 'alias'] }) // says whether there is an ssh config yet
+    void client.invalidateQueries({ queryKey: ['status'] })
+    void client.invalidateQueries({ queryKey: ['logs'] })
   }
   return {
     writeConfig: useMutation({ mutationFn: () => api.post<SshStatus>('/ssh/config'), onSuccess }),

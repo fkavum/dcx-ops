@@ -21,44 +21,140 @@ export interface HostConfig {
   projectsRoot: string | null
 }
 
+// ---- projects: Core/Config/ProjectConfig.cs; dcx-ops-manager/docs/project-model.md ----
+
 export interface LogSourceConfig {
   name: string
   type: 'docker' | 'file'
-  host: string | null
+  /** For docker; null: the container of the service in this environment. */
   container: string | null
+  /** For file; may hold * and ? and a date like %DATE% or %DATE:yyyy-MM-dd%. */
   path: string | null
+  /** Only the most recently written of the files that match. */
+  newestOnly: boolean
 }
 
-export interface ServiceConfig {
-  name: string
+export interface ServiceEnvironmentConfig {
+  /** Name of an environment of the project. */
+  environment: string
   container: string | null
   ports: number[]
   logSources: LogSourceConfig[]
 }
 
-export type ScriptRole = 'tool' | 'runDocker' | 'runManual' | 'stop' | 'logs' | 'sync'
+export interface ComposeConfig {
+  files: string[]
+  projectName: string | null
+  service: string | null
+  envFile: string | null
+  profiles: string[]
+  build: boolean
+  workingDirectory: string | null
+  /** Values are masked. */
+  env: Record<string, string>
+}
+
+/** Either a program with arguments, or a line for bash. */
+export interface CommandConfig {
+  program: string | null
+  args: string[]
+  shell: string | null
+  workingDirectory: string | null
+  /** Values are masked. */
+  env: Record<string, string>
+}
+
+export interface ServiceStartConfig {
+  /** Id of a mode of the project. */
+  mode: string
+  kind: 'compose' | 'command'
+  compose: ComposeConfig | null
+  command: CommandConfig | null
+  readyPort: number | null
+  readySeconds: number
+}
+
+export interface ServiceStopConfig {
+  kind: 'job' | 'composeStop' | 'composeDown' | 'command'
+  compose: ComposeConfig | null
+  command: CommandConfig | null
+  freePorts: boolean
+}
+
+export interface ServiceConfig {
+  name: string
+  description: string | null
+  environments: ServiceEnvironmentConfig[]
+  start: ServiceStartConfig[]
+  /** Null: end its job, or stop its container. */
+  stop: ServiceStopConfig | null
+}
+
+export interface LauncherConfig {
+  runArgs: string[]
+  addArgs: string[]
+  outputFolder: string
+  files: string
+  endLine: string | null
+  windowsEndLine: string | null
+  dropLines: string[]
+  sharedService: string | null
+  markerFiles: string[]
+}
+
+/** A way to start the project on this PC. */
+export interface StartModeConfig {
+  id: string
+  name: string
+  description: string | null
+  runsIn: 'docker' | 'process'
+  /** One script for all services; null: each service has its own start. */
+  start: { kind: 'launcher' | 'script'; script: string; ownTerminal: boolean; omitArgs: string[]; launcher: LauncherConfig | null } | null
+}
+
+export interface ProjectStopConfig {
+  kind: 'services' | 'script' | 'command'
+  script: string | null
+  command: CommandConfig | null
+  freePorts: boolean
+  note: string | null
+}
 
 export interface ScriptArgConfig {
   name: string
   label: string | null
   help: string | null
-  type: 'text' | 'choice' | 'flag' | 'extra' | 'fixed'
+  type: 'text' | 'choice' | 'flag' | 'extra' | 'fixed' | 'number' | 'secret'
   format: string
   required: boolean
   default: string | null
   choices: string[]
+  /** What the form shows for a choice, when that is not what is passed. */
+  choiceLabels: Record<string, string>
+  /** Takes several values; in "default" and in what a form sends, each is on a line of its own. */
+  multiple: boolean
+  /** Between several values in one argument; null: the argument again for each. */
+  separator: string | null
+  min: number | null
+  max: number | null
+  /** Of a secret: the environment variable it is given as. */
+  variable: string | null
 }
 
 export interface ScriptConfig {
   id: string
   name: string
   description: string | null
-  role: ScriptRole
   group: string | null
+  /** Name of the service it is about. */
+  service: string | null
   path: string
   windowsPath: string | null
   workingDirectory: string | null
+  /** Null: this PC, unless there is an environment. */
   host: string | null
+  /** Runs on the host of this environment. */
+  environment: string | null
   runner: 'process' | 'screen'
   confirm: boolean
   args: ScriptArgConfig[]
@@ -69,11 +165,15 @@ export interface ScriptConfig {
 export interface ProjectConfig {
   id: string
   name: string
+  description: string | null
   rootPath: string
   services: ServiceConfig[]
+  modes: StartModeConfig[]
+  stop: ProjectStopConfig | null
   scripts: ScriptConfig[]
   /** Names of mysqlTargets. */
   databases: string[]
+  /** "local" is always there. */
   environments: EnvironmentConfig[]
   repos: RepoConfig[]
   /** Folders of repositories listed elsewhere that this project needs too. */
@@ -88,10 +188,26 @@ export interface RepoConfig {
   submodules: boolean
 }
 
+export type EnvironmentKind = 'local' | 'development' | 'staging' | 'production' | 'other'
+
+export interface EndpointConfig {
+  name: string
+  kind: 'http' | 'tcp'
+  url: string | null
+  address: string | null
+  expectedStatus: number | null
+}
+
 export interface EnvironmentConfig {
   name: string
+  kind: EnvironmentKind
+  /** Null: by the kind. */
+  color: string | null
+  /** Null: this PC for "local", else not known. */
+  host: string | null
+  description: string | null
   deployed: boolean
-  endpoints: { name: string; kind: 'http' | 'tcp'; url: string | null; address: string | null; expectedStatus: number | null }[]
+  endpoints: EndpointConfig[]
 }
 
 export interface MysqlTargetConfig {
@@ -138,6 +254,16 @@ export interface AppConfig {
   tools: Record<string, string>
 }
 
+/** Where the definition of a project is. */
+export interface ProjectFile {
+  id: string
+  location: 'config' | 'repository'
+  file: string | null
+  path: string
+  state: 'ok' | 'copy' | 'missing' | 'invalid'
+  error: string | null
+}
+
 export interface ConfigResponse {
   status: 'ok' | 'missing' | 'invalid'
   path: string
@@ -146,6 +272,8 @@ export interface ConfigResponse {
   warnings: string[]
   /** Empty lists when the status is not ok. */
   config: AppConfig
+  /** Also those whose definition cannot be read; these are not in config.projects. */
+  projectFiles: ProjectFile[]
 }
 
 // ---- jobs and streams: Features/Jobs/IJobService.cs, Core/Streams ----

@@ -1,6 +1,7 @@
-import { Button, Code, Group, List, Stack, Text } from '@mantine/core'
+import { Anchor, Button, Code, Group, List, Stack, Text } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import type { AppConfig } from '../../api/types'
 import { DataTable, type Column } from '../../components/DataTable'
 import { ErrorNote } from '../../components/ErrorNote'
@@ -9,7 +10,7 @@ import { Panel } from '../../components/Panel'
 import { isRunning, reposOf, toSetUp, useRepos, useSetUp, type RepoInfo } from '../repos/api'
 import { previewPaths, usePathReport, useSetProjectsRoot, type PathEntry, type PathReport } from './api'
 
-/** The one path that differs between PCs, and what is found under it. */
+/** The one path that differs between PCs, and what is found under it. Other pages link here with #projects-root. */
 export function ProjectsRootPanel({ config }: { config: AppConfig }) {
   const current = usePathReport()
   const [root, setRoot] = useState(config.projectsRoot)
@@ -17,47 +18,59 @@ export function ProjectsRootPanel({ config }: { config: AppConfig }) {
   const save = useSetProjectsRoot()
   const changed = root.trim() !== config.projectsRoot
   const report = preview.data ?? current.data
+  const panel = useRef<HTMLDivElement>(null)
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#projects-root') panel.current?.scrollIntoView()
+  }, [hash])
 
   return (
-    <Panel title="Projects root" hint="The only path to change when the projects folder moves, or on another PC">
-      <Stack gap="sm">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            save.mutate(root, { onSuccess: () => preview.reset() })
-          }}
-        >
-          <Stack gap="xs">
-            <FolderField
-              label="Folder that holds all projects"
-              description="The paths of projects, scripts and logs in the config are relative to it"
-              value={root}
-              onChange={(path) => {
-                setRoot(path)
-                preview.reset()
-                save.reset()
-              }}
-            />
-            <Group gap="xs">
-              <Button type="submit" disabled={!changed} loading={save.isPending}>
-                Save
-              </Button>
-              <Button variant="default" disabled={!root.trim()} loading={preview.isPending} onClick={() => preview.mutate(root)}>
-                {changed ? 'Check without saving' : 'Check again'}
-              </Button>
-              {save.isSuccess && !changed && (
-                <Text fz="sm" c="teal" role="status">
-                  Saved
-                </Text>
-              )}
-            </Group>
-          </Stack>
-        </form>
-        <ErrorNote error={save.error ?? preview.error ?? current.error} />
-        {/* Another root that is only looked at has no repositories to set up yet. */}
-        {report && <Report report={report} config={config} canSetUp={!changed} />}
-      </Stack>
-    </Panel>
+    <div ref={panel}>
+      <Panel title="Projects root" hint="The only path to change when the projects folder moves, or on another PC">
+        <Stack gap="sm">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              save.mutate(root, { onSuccess: () => preview.reset() })
+            }}
+          >
+            <Stack gap="xs">
+              <FolderField
+                label="Folder that holds all projects"
+                description="The paths of projects, scripts and logs in the config are relative to it"
+                value={root}
+                onChange={(path) => {
+                  setRoot(path)
+                  preview.reset()
+                  save.reset()
+                }}
+              />
+              <Group gap="xs">
+                <Button type="submit" disabled={!changed} loading={save.isPending}>
+                  Save
+                </Button>
+                <Button variant="default" disabled={!root.trim()} loading={preview.isPending} onClick={() => preview.mutate(root)}>
+                  {changed ? 'Check without saving' : 'Check again'}
+                </Button>
+                {save.isSuccess && !changed && (
+                  <Text fz="sm" c="teal" role="status">
+                    Saved.{' '}
+                    {config.projects.length === 0 && (
+                      <Anchor component={Link} to="/general/projects/new" inherit>
+                        Next: add a project
+                      </Anchor>
+                    )}
+                  </Text>
+                )}
+              </Group>
+            </Stack>
+          </form>
+          <ErrorNote error={save.error ?? preview.error ?? current.error} />
+          {/* Another root that is only looked at has no repositories to set up yet. */}
+          {report && <Report report={report} config={config} canSetUp={!changed} />}
+        </Stack>
+      </Panel>
+    </div>
   )
 }
 

@@ -1,26 +1,29 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Main.Core.Config;
 
 /// <summary>The config cannot be used at all (as opposed to a warning).</summary>
 public sealed class ConfigException(string message) : Exception(message);
 
-public static partial class ConfigValidator
+public static class ConfigValidator
 {
     public const string Placeholder = "CHANGE_ME";
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]*$")]
-    private static partial Regex ProjectIdPattern();
-
+    /// <summary>What belongs to this PC; for the projects see <see cref="ProjectValidator"/>.</summary>
+    /// <param name="json">The text of the main file.</param>
     public static IReadOnlyList<string> Validate(AppConfig config, string json)
     {
         List<string> warnings = [];
 
         // Everything is looked up by these names, so an empty or repeated one is an error, not a warning.
-        RequireUnique("hosts", config.Hosts.Select(host => host.Name));
-        RequireUnique("mysqlTargets", config.MysqlTargets.Select(target => target.Name));
-        RequireUnique("projects", config.Projects.Select(project => project.Id));
+        ProjectValidator.RequireUnique("hosts", config.Hosts.Select(host => host.Name));
+        ProjectValidator.RequireUnique("mysqlTargets", config.MysqlTargets.Select(target => target.Name));
+        ProjectValidator.RequireUnique("projects", config.Projects.Select(project => project.Id));
+
+        if (config.Projects.FirstOrDefault(project => !ProjectValidator.ProjectIdPattern().IsMatch(project.Id)) is { } unusable)
+        {
+            throw new ConfigException($"projects/{unusable.Id}: an id may only hold lowercase letters, digits and dashes");
+        }
 
         // Relative to what? The app's working folder would be a different one per way of starting it.
         if (!string.IsNullOrWhiteSpace(config.ProjectsRoot) && !IsAbsoluteHere(config.ProjectsRoot.Trim()))
@@ -53,87 +56,10 @@ public static partial class ConfigValidator
             warnings.Add("databaseViewer: pageSize and timeoutSeconds must be at least 1, and maxRows at least pageSize");
         }
 
-        foreach (ProjectConfig project in config.Projects)
-        {
-            string where = $"projects/{project.Id}";
-            if (!ProjectIdPattern().IsMatch(project.Id))
-            {
-                throw new ConfigException($"{where}: an id may only hold lowercase letters, digits and dashes");
-            }
-
-            RequireUnique($"{where}/services", project.Services.Select(service => service.Name));
-
-            foreach (ServiceConfig service in project.Services)
-            {
-                RequireUnique($"{where}/services/{service.Name}/logSources", service.LogSources.Select(source => source.Name));
-                foreach (LogSourceConfig source in service.LogSources)
-                {
-                    string sourceWhere = $"{where}/services/{service.Name}/{source.Name}";
-                    CheckHost(source.Host, sourceWhere);
-                    if (string.IsNullOrEmpty(source.Type == ELogSourceType.Docker ? source.Container : source.Path))
-                    {
-                        warnings.Add($"{sourceWhere}: {(source.Type == ELogSourceType.Docker ? "container" : "path")} is not set");
-                    }
-                    else if (source.Type == ELogSourceType.File)
-                    {
-                        CheckRemotePath(source.Host, source.Path, sourceWhere);
-                    }
-                }
-            }
-
-            CheckScripts(where, project.Scripts);
-
-            RequireUnique($"{where}/environments", project.Environments.Select(environment => environment.Name));
-            foreach (EnvironmentConfig environment in project.Environments)
-            {
-                string environmentWhere = $"{where}/environments/{environment.Name}";
-                RequireUnique(environmentWhere, environment.Endpoints.Select(endpoint => endpoint.Name));
-                warnings.AddRange(environment.Endpoints
-                    .Where(endpoint => string.IsNullOrEmpty(endpoint.Kind == EEndpointKind.Http ? endpoint.Url : endpoint.Address))
-                    .Select(endpoint => $"{environmentWhere}/{endpoint.Name}: {(endpoint.Kind == EEndpointKind.Http ? "url" : "address")} is not set"));
-            }
-
-            foreach (string name in project.Databases.Where(name => config.FindMysqlTarget(name) == null))
-            {
-                warnings.Add($"{where}: database \"{name}\" is not in mysqlTargets");
-            }
-        }
-
-        CheckScripts("general", config.General.Scripts);
-        CheckRepos();
-
-        using JsonDocument document = JsonDocument.Parse(
-            json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        FindPlaceholders(document.RootElement, "");
+        ProjectValidator.RequireUniqueScripts(config.General.Scripts, "general/");
+        warnings.AddRange(ProjectValidator.ValidateGeneral(config).Select(issue => $"general/{issue}"));
+        warnings.AddRange(FindPlaceholders(json, ""));
         return warnings;
-
-        void CheckRepos()
-        {
-            Dictionary<string, string> folders = new(StringComparer.OrdinalIgnoreCase);
-            foreach ((ProjectConfig? project, RepoConfig repo) in config.AllRepos())
-            {
-                string where = project == null ? "general/repos" : $"projects/{project.Id}/repos";
-                if (RepoFolder.FindProblem(repo.Folder) is { } problem)
-                {
-                    warnings.Add($"{where}: {problem}");
-                }
-                else if (!folders.TryAdd(RepoFolder.Normalize(repo.Folder), where))
-                {
-                    warnings.Add($"{where}: \"{repo.Folder}\" is also in {folders[RepoFolder.Normalize(repo.Folder)]}. List a repository once, and name it in \"sharedRepos\" of the others");
-                }
-
-                if (string.IsNullOrWhiteSpace(repo.Url))
-                {
-                    warnings.Add($"{where}/{repo.Folder}: url is not set");
-                }
-            }
-
-            foreach (ProjectConfig project in config.Projects)
-            {
-                warnings.AddRange(project.SharedRepos.Where(folder => !folders.ContainsKey(RepoFolder.Normalize(folder)))
-                    .Select(folder => $"projects/{project.Id}/sharedRepos: \"{folder}\" is not the folder of any repository in the config"));
-            }
-        }
 
         void CheckHost(string? host, string where)
         {
@@ -142,36 +68,25 @@ public static partial class ConfigValidator
                 warnings.Add($"{where}: host \"{host}\" is not in hosts");
             }
         }
+    }
 
-        void CheckRemotePath(string? host, string? path, string where)
-        {
-            if (config.FindHost(host) is { } found && !config.IsLocalHost(host) && string.IsNullOrEmpty(found.ProjectsRoot)
-                && !string.IsNullOrEmpty(path) && !ConfigPaths.IsAbsoluteOnHost(path))
-            {
-                warnings.Add($"{where}: \"{path}\" is relative, but host \"{host}\" has no projectsRoot");
-            }
-        }
+    /// <param name="path">What to put in front: "projects/my-app".</param>
+    public static IReadOnlyList<string> FindPlaceholders(string json, string path)
+    {
+        List<string> warnings = [];
+        using JsonDocument document = JsonDocument.Parse(
+            json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        Search(document.RootElement, path);
+        return warnings;
 
-        void CheckScripts(string where, List<ScriptConfig> scripts)
-        {
-            RequireUnique($"{where}/scripts", scripts.Select(script => script.Id));
-            foreach (ScriptConfig script in scripts)
-            {
-                CheckHost(script.Host, $"{where}/scripts/{script.Id}");
-                CheckRemotePath(script.Host, script.Path, $"{where}/scripts/{script.Id}");
-                CheckRemotePath(script.Host, script.WorkingDirectory, $"{where}/scripts/{script.Id}/workingDirectory");
-                RequireUnique($"{where}/scripts/{script.Id}/args", script.Args.Select(arg => arg.Name));
-            }
-        }
-
-        void FindPlaceholders(JsonElement element, string path)
+        void Search(JsonElement element, string path)
         {
             switch (element.ValueKind)
             {
                 case JsonValueKind.Object:
                     foreach (JsonProperty property in element.EnumerateObject())
                     {
-                        FindPlaceholders(property.Value, path.Length == 0 ? property.Name : $"{path}/{property.Name}");
+                        Search(property.Value, path.Length == 0 ? property.Name : $"{path}/{property.Name}");
                     }
 
                     break;
@@ -179,7 +94,7 @@ public static partial class ConfigValidator
                     int index = 0;
                     foreach (JsonElement item in element.EnumerateArray())
                     {
-                        FindPlaceholders(item, $"{path}/{Label(item, index++)}");
+                        Search(item, $"{path}/{Label(item, index++)}");
                     }
 
                     break;
@@ -196,7 +111,7 @@ public static partial class ConfigValidator
     {
         if (item.ValueKind == JsonValueKind.Object)
         {
-            foreach (string key in new[] { "id", "name" })
+            foreach (string key in new[] { "id", "name", "environment", "mode", "folder" })
             {
                 if (item.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String)
                 {
@@ -206,22 +121,5 @@ public static partial class ConfigValidator
         }
 
         return index.ToString();
-    }
-
-    private static void RequireUnique(string where, IEnumerable<string> names)
-    {
-        HashSet<string> seen = [];
-        foreach (string name in names)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                throw new ConfigException($"{where}: an entry has no name/id");
-            }
-
-            if (!seen.Add(name))
-            {
-                throw new ConfigException($"{where}: \"{name}\" is used twice");
-            }
-        }
     }
 }

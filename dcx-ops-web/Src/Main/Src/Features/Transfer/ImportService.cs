@@ -26,10 +26,51 @@ public sealed class ImportService(
     private readonly SemaphoreSlim _applyLock = new(1);
 
     /// <summary>The file, and what it means for this PC with the folders that were chosen.</summary>
+    /// <param name="Config">With the definitions of the projects in it, see <see cref="ExportFile.Assemble"/>.</param>
     private sealed record Plan(
         string Fingerprint, ExportFile File, string ProjectsRoot, string SshDir, JsonObject Config, IReadOnlyList<ReviewItem> Review, IReadOnlyList<string> Problems)
     {
-        public string ConfigText => Config.ToJsonString(AppJson.Indented) + "\n";
+        /// <summary>Main file and definitions, each where it belongs. A repository that is not here yet must stay away, so its definition is a copy in the config folder until then.</summary>
+        public void Write(ConfigDocuments files)
+        {
+            List<string> before = files.Entries.Select(entry => files.ConfigPathOf(entry.Id)).ToList();
+            var main = (JsonObject)Config.DeepClone();
+            List<JsonObject> projects = (main["projects"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            if (projects.Count > 0)
+            {
+                Dictionary<string, JsonObject> entries = (File.Config["projects"] as JsonArray ?? []).OfType<JsonObject>().ToDictionary(entry => entry["id"]!.ToString());
+                main["projects"] = new JsonArray(projects.Select(project =>
+                {
+                    var entry = (JsonObject)entries[project["id"]!.ToString()].DeepClone();
+                    if (project["file"] is { } file)
+                    {
+                        entry["file"] = file.DeepClone();
+                    }
+
+                    return (JsonNode)entry;
+                }).ToArray());
+            }
+
+            files.Main = main.ToJsonString(AppJson.Indented) + "\n";
+            HashSet<string> written = [];
+            foreach (ConfigDocuments.Entry entry in files.Entries)
+            {
+                written.Add(files.ConfigPathOf(entry.Id));
+                if (File.Projects.All(project => project.Id != entry.Id) || files.PathInUse(entry) == files.PathOf(entry) && entry.File != null && files.Exists(files.PathOf(entry)))
+                {
+                    continue; // nothing came along, or the repository is here and has its own
+                }
+
+                var definition = (JsonObject)projects.First(project => project["id"]!.ToString() == entry.Id).DeepClone();
+                definition.Remove("file");
+                files.Write(files.ConfigPathOf(entry.Id), ConfigDocuments.Format(definition));
+            }
+
+            foreach (string path in before.Where(path => !written.Contains(path) && files.Exists(path)))
+            {
+                files.Remove(path);
+            }
+        }
     }
 
     public async Task<ImportPreview> PreviewAsync(ImportRequest request)
@@ -53,7 +94,8 @@ public sealed class ImportService(
         }
 
         List<string> ownKeys = home?.KeyNames().ToList() ?? [];
-        List<string> otherKeys = ownKeys.Where(name => !file.Ssh.Keys.Any(key => key.Name.Equals(name, StringComparison.OrdinalIgnoreCase))).ToList();
+        IReadOnlyList<ExportedKey> fileKeys = file.Ssh.Keys ?? [];
+        List<string> otherKeys = ownKeys.Where(name => file.HasKeys && !fileKeys.Any(key => key.Name.Equals(name, StringComparison.OrdinalIgnoreCase))).ToList();
         string knownHosts = home == null ? "" : SshFolder.ReadOrEmpty(home.KnownHostsFile);
         RepoReport folders = await repos.InspectAsync(config);
         IReadOnlyList<string> aliasShells = [];
@@ -64,12 +106,13 @@ public sealed class ImportService(
         }
 
         return new ImportPreview(
-            plan.Fingerprint, file.ExportedAt, file.AppVersion, file.Source, ExportService.Summarize(file), problems,
+            plan.Fingerprint, file.ExportedAt, file.AppVersion, file.Source, ExportService.Summarize(file), DescribeOmitted(file, ownKeys, config), problems,
             File.Exists(paths.ConfigFile) || ownKeys.Count > 0,
             new FolderChoice(file.Source.ProjectsRoot, plan.ProjectsRoot, rootProblem == null, rootProblem),
             new FolderChoice(ExportService.ToConfig(file.Config).Ssh.Dir, plan.SshDir, home != null && Directory.Exists(home.Dir), sshProblem),
-            Compare(OwnConfig(), plan.Config), file.Ssh.Keys.Select(Describe).ToList(), otherKeys,
-            CompareText(knownHosts, KnownHostsOf(file)), file.Ssh.Alias?.Name, aliasShells,
+            KeepsOwnSsh(file),
+            Compare(OwnConfig(), plan.Config), fileKeys.Select(Describe).ToList(), otherKeys,
+            CompareKnownHosts(file, knownHosts), file.Ssh.Alias?.Name, aliasShells,
             folders.Repos.Where(repo => repo.State == ERepoState.Ready).Select(repo => repo.Folder).ToList(),
             folders.Repos.Where(repo => repo.State != ERepoState.Ready).Select(repo => repo.Problem == null ? repo.Folder : $"{repo.Folder}: {repo.Problem}").ToList(),
             plan.Review);
@@ -151,11 +194,21 @@ public sealed class ImportService(
                 return Task.FromResult((EStepState.Unchanged, what));
             }
 
-            configStore.Update(_ => plan.ConfigText);
+            configStore.Edit(plan.Write);
             return Task.FromResult((EStepState.Done, what));
         });
+        if (!file.HasS3)
+        {
+            await RunAsync("S3 storage", () => Task.FromResult((EStepState.Skipped, S3Effect(configStore.Config))));
+        }
+
         await RunAsync("SSH keys", async () =>
         {
+            if (!file.HasKeys)
+            {
+                return (EStepState.Skipped, KeysEffect(home.KeyNames()));
+            }
+
             List<string> written = [], removed = [];
             await folder.ChangeAsync(current =>
             {
@@ -167,17 +220,19 @@ public sealed class ImportService(
                 await keys.SetDefaultAsync(name); // further keys are here, so it has to be said which one it is
             }
 
-            string detail = file.Ssh.Keys.Count == 0 ? "None in the file" : string.Join(", ", file.Ssh.Keys.Select(key => key.Name + (key.Name == file.Ssh.DefaultKey ? " (default)" : "")));
+            string detail = file.Ssh.Keys!.Count == 0 ? "None in the file" : string.Join(", ", file.Ssh.Keys.Select(key => key.Name + (key.Name == file.Ssh.DefaultKey ? " (default)" : "")));
             detail += removed.Count == 0 ? "" : $". Removed: {string.Join(", ", removed)} (in the backup)";
             return (written.Count + removed.Count > 0 ? EStepState.Done : EStepState.Unchanged, detail);
         });
         await RunAsync("Trusted host keys", async () =>
         {
-            string text = KnownHostsOf(file);
+            string own = "", text = "";
             bool changed = false;
             await folder.ChangeAsync(current =>
             {
-                changed = SshFolder.ReadOrEmpty(current.KnownHostsFile) != text;
+                own = SshFolder.ReadOrEmpty(current.KnownHostsFile);
+                text = KnownHostsFor(file, own);
+                changed = own != text;
                 if (changed)
                 {
                     SshFiles.Write(current.KnownHostsFile, text);
@@ -185,7 +240,7 @@ public sealed class ImportService(
 
                 return Task.CompletedTask;
             });
-            return (changed ? EStepState.Done : EStepState.Unchanged, $"{HostKeys.ParseAll(text).Count} keys");
+            return (changed ? EStepState.Done : EStepState.Unchanged, $"{HostKeys.ParseAll(text).Count} keys{(!file.HasKeys && own.Length > 0 ? ", with the ones this PC had" : "")}");
         });
         await RunAsync("SSH config", async () =>
         {
@@ -216,7 +271,7 @@ public sealed class ImportService(
                 $"{after.Name} in {string.Join(", ", after.Shells.Where(shell => shells.Contains(shell.Id)).Select(shell => shell.Title))}; works in new terminals");
         });
 
-        return new ImportResult(ok, steps, await FindTodoAsync(ok), plan.Review, backupDir);
+        return new ImportResult(ok, steps, await FindTodoAsync(ok, file), plan.Review, backupDir);
 
         async Task RunAsync(string title, Func<Task<(EStepState State, string Detail)>> step)
         {
@@ -254,7 +309,8 @@ public sealed class ImportService(
         AppConfig exported;
         try
         {
-            exported = ExportService.ToConfig(file.Config);
+            file = file with { Projects = file.Projects.DistinctBy(project => project.Id).ToList() };
+            exported = ExportService.ToConfig(ExportFile.Assemble(file.Config, file.Projects));
         }
         catch (JsonException e)
         {
@@ -262,13 +318,23 @@ public sealed class ImportService(
         }
 
         string root = Choose(request.ProjectsRoot, configStore.Config.ProjectsRoot) ?? ConfigPortability.SuggestProjectsRoot(file.Source.ProjectsRoot, OperatingSystem.IsWindows());
-        string sshDir = Choose(request.SshDir, null) ?? SuggestSshDir(exported.Ssh.Dir);
+        string sshDir = KeepsOwnSsh(file) ? configStore.Config.Ssh.Dir
+            : Choose(request.SshDir, null) ?? (file.HasKeys ? SuggestSshDir(exported.Ssh.Dir) : configStore.Config.Ssh.Dir);
+        file = file with { Projects = PreferRepositories(file, root, review) };
         JsonObject config = ConfigPortability.Adapt(
-            file.Config, root, sshDir, DefaultSshDir, own?["tools"] as JsonObject, OperatingSystem.IsWindows(), path => File.Exists(AppPaths.Expand(path, root)), review);
+            KeepOwnParts(ExportFile.Assemble(file.Config, file.Projects), file, own, sshDir, root), root, sshDir, DefaultSshDir, own?["tools"] as JsonObject, OperatingSystem.IsWindows(), path => File.Exists(AppPaths.Expand(path, root)), review);
         try
         {
             AppConfig adapted = ExportService.ToConfig(config);
             ConfigValidator.Validate(adapted, config.ToJsonString());
+            foreach (ProjectConfig project in adapted.Projects)
+            {
+                if (ProjectValidator.FindFatal(project) is { } problem)
+                {
+                    throw new ConfigException($"projects/{project.Id}: {problem}");
+                }
+            }
+
             review.InsertRange(0, ConfigPortability.FindAbsolute(adapted));
         }
         catch (ConfigException e)
@@ -286,7 +352,7 @@ public sealed class ImportService(
         }
 
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
-        foreach (ExportedKey key in file.Ssh.Keys)
+        foreach (ExportedKey key in file.Ssh.Keys ?? [])
         {
             string? problem = SshKeyName.FindProblem(key.Name)
                               ?? (!names.Add(key.Name) ? $"The key \"{key.Name}\" is in the file twice."
@@ -302,6 +368,43 @@ public sealed class ImportService(
         return new Plan(ExportFile.FingerprintOf(text), file, root, sshDir, config, review, problems);
 
         static string? Choose(string? first, string? second) => !string.IsNullOrWhiteSpace(first) ? first.Trim() : string.IsNullOrWhiteSpace(second) ? null : second.Trim();
+    }
+
+    /// <summary>A definition that is in a repository on this PC already is the one that counts: it came with the repository.</summary>
+    private static IReadOnlyList<ExportedProject> PreferRepositories(ExportFile file, string root, List<ReviewItem> review)
+    {
+        Dictionary<string, string> places = (file.Config["projects"] as JsonArray ?? []).OfType<JsonObject>().Where(entry => entry["file"] != null)
+            .ToDictionary(entry => entry["id"]?.ToString() ?? "", entry => entry["file"]!.ToString());
+        return file.Projects.Select(project =>
+        {
+            if (!places.TryGetValue(project.Id, out string? place))
+            {
+                return project;
+            }
+
+            string path = AppPaths.Expand(place.Replace('\\', '/'), root);
+            if (!File.Exists(path))
+            {
+                review.Add(new ReviewItem($"projects/{project.Id}", place, "its definition belongs to a repository that is not on this PC yet. Until then a copy is used"));
+                return project;
+            }
+
+            try
+            {
+                JsonObject here = ExportService.ParseConfig(File.ReadAllText(path));
+                if (!JsonNode.DeepEquals(here, project.Definition))
+                {
+                    review.Add(new ReviewItem($"projects/{project.Id}", place, "the repository on this PC has another version of its definition; that one is used"));
+                }
+
+                return project with { Definition = here };
+            }
+            catch (Exception e) when (e is JsonException or ApiException or IOException)
+            {
+                review.Add(new ReviewItem($"projects/{project.Id}", place, $"the definition in the repository on this PC cannot be read: {e.Message}"));
+                return project;
+            }
+        }).ToList();
     }
 
     private static async Task<string> ReadAsync(ImportRequest request)
@@ -344,9 +447,9 @@ public sealed class ImportService(
         return configStore.Current.Status == EConfigStatus.Ok ? configStore.Config.Ssh.Dir : DefaultSshDir;
     }
 
-    /// <summary>Null without a config file, or with one that cannot be read.</summary>
-    private JsonObject? OwnConfig() =>
-        configStore.Current.Status == EConfigStatus.Ok ? ExportService.ParseConfig(File.ReadAllText(paths.ConfigFile)) : null;
+    /// <summary>With the definitions in it. Null without a config file, or with one that cannot be read.</summary>
+    private JsonObject? OwnConfig() => configStore.Current is { Status: EConfigStatus.Ok } snapshot
+        ? ExportFile.Assemble(ExportService.ParseConfig(File.ReadAllText(paths.ConfigFile)), ExportService.ReadProjects(snapshot)) : null;
 
     /// <summary>The shells it was in, as far as this PC has them; none of them: the ones in use here. Where it is already, it stays.</summary>
     private static IReadOnlyList<EAliasShell> ChooseShells(ExportFile file, AliasStatus here)
@@ -356,7 +459,99 @@ public sealed class ImportService(
         return chosen.Concat(here.Shells.Where(shell => shell.State is EAliasState.Set or EAliasState.Outdated)).Select(shell => shell.Id).Distinct().ToList();
     }
 
-    private static string KnownHostsOf(ExportFile file) => file.Ssh.KnownHosts is { Length: > 0 } text ? ConfigPortability.NormalizeKeyText(text) : "";
+    // ---- parts the file does not hold
+
+    /// <summary>Without keys for another folder, the one with the keys of this PC has to stay in use.</summary>
+    private bool KeepsOwnSsh(ExportFile file) => !file.HasKeys && configStore.Current.Status == EConfigStatus.Ok;
+
+    /// <summary>Puts what this PC has in place of what is missing, so that everything after this sees no difference there.</summary>
+    /// <param name="config">Is changed.</param>
+    private JsonObject KeepOwnParts(JsonObject config, ExportFile file, JsonObject? own, string sshDir, string root)
+    {
+        if (!file.HasS3)
+        {
+            Put("s3", own?["s3"]);
+        }
+
+        if (KeepsOwnSsh(file))
+        {
+            Put("ssh", own?["ssh"]);
+        }
+        else if (!file.HasKeys && config["ssh"] is JsonObject ssh && ssh["defaultKey"]?.ToString() is { } name
+                 && SshFolder.FindKey(new SshHome(AppPaths.Expand(sshDir, root)), name) == null)
+        {
+            // Otherwise the first key that is added here would not become the default, and the hosts without a key of their own had none.
+            ssh.Remove("defaultKey");
+        }
+
+        return config;
+
+        void Put(string name, JsonNode? value)
+        {
+            config.Remove(name);
+            if (value != null)
+            {
+                config[name] = value.DeepClone();
+            }
+        }
+    }
+
+    private static IReadOnlyList<OmittedPart> DescribeOmitted(ExportFile file, IReadOnlyList<string> ownKeys, AppConfig config)
+    {
+        List<OmittedPart> parts = [];
+        if (!file.HasKeys)
+        {
+            parts.Add(new OmittedPart(ExportPart.SshKeys, KeysEffect(ownKeys)));
+        }
+
+        if (!file.HasS3)
+        {
+            parts.Add(new OmittedPart(ExportPart.S3, S3Effect(config)));
+        }
+
+        return parts;
+    }
+
+    private static string KeysEffect(IReadOnlyList<string> own) =>
+        own.Count > 0 ? $"Not in the file. The keys of this PC stay as they are: {string.Join(", ", own)}" : "Not in the file, and this PC has none yet";
+
+    /// <param name="config">The one after the import; it has the settings of this PC then.</param>
+    private static string S3Effect(AppConfig config) =>
+        HasS3(config) ? "Not in the file. The settings of this PC stay as they are" : "Not in the file, and this PC has none yet";
+
+    private static bool HasS3(AppConfig config) => !string.IsNullOrEmpty(config.S3?.Bucket);
+
+    /// <summary>
+    /// With keys, the trust of the other PC replaces the one here. Without, the ssh folder stays as it is and only hosts it knows nothing
+    /// about are added.
+    /// </summary>
+    private static string KnownHostsFor(ExportFile file, string own)
+    {
+        if (file.Ssh.KnownHosts == null)
+        {
+            return own;
+        }
+
+        string exported = file.Ssh.KnownHosts.Length > 0 ? ConfigPortability.NormalizeKeyText(file.Ssh.KnownHosts) : "";
+        if (file.HasKeys || own.Length == 0)
+        {
+            return exported;
+        }
+
+        HashSet<string> known = Lines(own).Select(HostOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string added = string.Concat(Lines(exported).Where(line => !known.Contains(HostOf(line))).Select(line => line + "\n"));
+        return added.Length == 0 ? own : own + (own.EndsWith('\n') ? "" : "\n") + added;
+
+        static IEnumerable<string> Lines(string text) => text.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0 && line[0] != '#');
+        static string HostOf(string line) => line.Split(' ', 2)[0];
+    }
+
+    /// <summary>"New" when something is only added.</summary>
+    private static EChange CompareKnownHosts(ExportFile file, string own)
+    {
+        string after = KnownHostsFor(file, own);
+        return !file.HasKeys && own != after ? EChange.New : CompareText(own, after);
+    }
 
     private static bool IsCurrent(SshHome home, ExportedKey key) =>
         home.KeyNames().Contains(key.Name) // with these capitals
@@ -366,16 +561,18 @@ public sealed class ImportService(
     private bool IsAllThere(Plan plan, SshHome home, bool keepOthers)
     {
         IReadOnlyList<string> names = home.KeyNames();
-        return JsonNode.DeepEquals(OwnConfig(), plan.Config) && plan.File.Ssh.Keys.All(key => IsCurrent(home, key))
-                                                             && (keepOthers || names.Count == plan.File.Ssh.Keys.Count)
-                                                             && SshFolder.ReadOrEmpty(home.KnownHostsFile) == KnownHostsOf(plan.File);
+        string knownHosts = SshFolder.ReadOrEmpty(home.KnownHostsFile);
+        return JsonNode.DeepEquals(OwnConfig(), plan.Config)
+               && (plan.File.Ssh.Keys is not { } wanted || (wanted.All(key => IsCurrent(home, key)) && (keepOthers || names.Count == wanted.Count)))
+               && KnownHostsFor(plan.File, knownHosts) == knownHosts;
     }
 
     private static void WriteKeys(SshHome home, ExportFile file, bool keepOthers, List<string> written, List<string> removed)
     {
+        IReadOnlyList<ExportedKey> keys = file.Ssh.Keys!;
         foreach (string name in home.KeyNames())
         {
-            ExportedKey? replacement = file.Ssh.Keys.FirstOrDefault(key => key.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            ExportedKey? replacement = keys.FirstOrDefault(key => key.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             // "Work" and "work" are one file on some systems, and it would keep its old capitals.
             if (replacement != null ? replacement.Name != name : !keepOthers)
             {
@@ -388,7 +585,7 @@ public sealed class ImportService(
             }
         }
 
-        foreach (ExportedKey key in file.Ssh.Keys.Where(key => !IsCurrent(home, key)))
+        foreach (ExportedKey key in keys.Where(key => !IsCurrent(home, key)))
         {
             SshFiles.Write(home.KeyFile(key.Name), ConfigPortability.NormalizeKeyText(key.PrivateKey));
             SshFiles.Write(home.PublicKeyFile(key.Name), ConfigPortability.NormalizeKeyText(key.PublicKey));
@@ -411,6 +608,13 @@ public sealed class ImportService(
         if (hasConfig)
         {
             SshFiles.Write(Path.Combine(dir, Path.GetFileName(paths.ConfigFile)), File.ReadAllBytes(paths.ConfigFile), isPrivate: true);
+            List<ProjectFile> definitions = configStore.Current.ProjectFiles.Where(file => File.Exists(file.Path)).ToList();
+            if (definitions.Count > 0)
+            {
+                string projects = Path.Combine(dir, "projects");
+                SshFiles.Protect(new SshHome(projects));
+                definitions.ForEach(file => SshFiles.Write(Path.Combine(projects, $"{file.Id}.json"), File.ReadAllBytes(file.Path), isPrivate: true));
+            }
         }
 
         if (sshFiles.Count > 0)
@@ -423,41 +627,62 @@ public sealed class ImportService(
         return dir;
     }
 
-    private async Task<IReadOnlyList<string>> FindTodoAsync(bool ok)
+    private async Task<IReadOnlyList<TodoItem>> FindTodoAsync(bool ok, ExportFile file)
     {
         if (!ok)
         {
-            return ["Correct what the failed step says, then import again. What is done already is recognized and stays."];
+            return [new TodoItem("Correct what the failed step says, then import again. What is done already is recognized and stays.")];
         }
 
-        List<string> todo = [];
+        const string hostsPage = "/general/hosts", hostsTitle = "Hosts / SSH";
+        List<TodoItem> todo = [];
         AppConfig config = configStore.Config;
         bool needsMysql = config.MysqlTargets.Any(target => target.Mode == EMysqlMode.Direct && config.IsLocalHost(target.Host));
         todo.AddRange((await tools.DescribeAllAsync()).Where(tool => !tool.Found && (needsMysql || !tool.Name.StartsWith("mysql")))
-            .Select(tool => $"{tool.Name} is not installed ({tool.Purpose}). {tool.InstallHint}"));
+            .Select(tool => new TodoItem($"{tool.Name} is not installed ({tool.Purpose}). {tool.InstallHint}")));
 
         SshHome home = SshHome.Of(config);
         string knownHosts = SshFolder.ReadOrEmpty(home.KnownHostsFile);
         List<HostConfig> hosts = config.Hosts.Where(host => host.Kind != EHostKind.Local && SshHosts.FindProblem(config, host) == null).ToList();
-        AddHosts("has no ssh key. Add or choose one on General / Hosts / SSH.", host => home.KeyOf(host) is not { } key || SshFolder.FindKey(home, key) == null);
-        AddHosts("is not trusted yet. Use \"Trust host key\" on General / Hosts / SSH.", host => HostKeys.Find(knownHosts, HostKeys.NameOf(host)).Count == 0);
+        foreach (IGrouping<string, HostConfig> group in hosts.GroupBy(host => home.KeyOf(host) ?? ""))
+        {
+            string names = string.Join(", ", group.Select(host => host.Name));
+            if (group.Key == "")
+            {
+                string before = file is { HasKeys: false, Ssh.DefaultKey: { } name } ? $" The other PC used the key \"{name}\" there." : "";
+                todo.Add(new TodoItem($"{names}: no ssh key yet.{before} The first key you add is used for all hosts without one of their own.", hostsPage, hostsTitle));
+            }
+            else if (SshFolder.FindKey(home, group.Key) == null)
+            {
+                todo.Add(new TodoItem($"{names}: the ssh key \"{group.Key}\" is not on this PC. Add a key with this name, or choose another one for the host.", hostsPage, hostsTitle));
+            }
+        }
+
+        List<string> untrusted = hosts.Where(host => HostKeys.Find(knownHosts, HostKeys.NameOf(host)).Count == 0).Select(host => host.Name).ToList();
+        if (untrusted.Count > 0)
+        {
+            todo.Add(new TodoItem($"{string.Join(", ", untrusted)}: the server is not trusted yet. Use \"Trust host key\".", hostsPage, hostsTitle));
+        }
+
+        if (!file.HasS3 && !HasS3(config))
+        {
+            todo.Add(new TodoItem("S3 storage is not set up; the file did not hold it. Until then dumps stay on this PC.", "/general/settings#s3", "S3 storage"));
+        }
+
+        // Also what the export blanked, because it held a key that was left out.
+        List<string> open = configStore.Current.Warnings.Where(warning => warning.Contains(ConfigValidator.Placeholder)).Select(warning => warning.Split(": ")[0]).ToList();
+        if (open.Count > 0)
+        {
+            todo.Add(new TodoItem($"Still {ConfigValidator.Placeholder}, to be filled in: {string.Join(", ", open.Take(8))}{(open.Count > 8 ? $" and {open.Count - 8} more" : "")}.", "/general/settings", "Settings"));
+        }
 
         int missing = (await repos.InspectAsync(config)).Repos.Count(repo => repo.State == ERepoState.Missing);
         if (missing > 0)
         {
-            todo.Add($"{missing} repositories are not on this PC yet: \"Set up all missing\" below.");
+            todo.Add(new TodoItem($"{(missing == 1 ? "1 repository is" : $"{missing} repositories are")} not on this PC yet: \"Set up all missing\" below."));
         }
 
         return todo;
-
-        void AddHosts(string what, Func<HostConfig, bool> applies)
-        {
-            List<string> names = hosts.Where(applies).Select(host => host.Name).ToList();
-            if (names.Count > 0)
-            {
-                todo.Add($"{string.Join(", ", names)} {what}");
-            }
-        }
     }
 
     // ---- comparing

@@ -1,11 +1,11 @@
-import { Alert, Button, Code, Divider, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Button, Code, Divider, Group, Modal, Stack, Switch, Text, TextInput } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/client'
 import { ErrorNote } from '../../components/ErrorNote'
 import { FolderField } from '../../components/FolderField'
-import { downloadExport, exportText, useExportSummary, writeExport, type ExportSummary } from './api'
-import { describe } from './describe'
+import { downloadExport, exportText, useExportSummary, writeExport, type ExportOptions, type ExportSummary } from './api'
+import { ContentsNote } from './ContentsNote'
 import { JsonBox } from './JsonBox'
 import { ReviewList } from './ReviewList'
 import './transfer.css'
@@ -25,16 +25,17 @@ function defaultName() {
 }
 
 function ExportForm({ onClose }: { onClose: () => void }) {
-  const summary = useExportSummary()
+  const [options, setOptions] = useState<ExportOptions>({ withoutSshKeys: false, withoutS3: false })
+  const summary = useExportSummary(options)
   const [folder, setFolder] = useState('~/Desktop')
   const [fileName, setFileName] = useState(defaultName)
-  const write = useMutation({ mutationFn: (overwrite: boolean) => writeExport({ folder, fileName, overwrite }) })
-  const download = useMutation({ mutationFn: () => downloadExport(fileName) })
+  const write = useMutation({ mutationFn: (overwrite: boolean) => writeExport({ folder, fileName, overwrite, ...options }) })
+  const download = useMutation({ mutationFn: () => downloadExport(fileName, options) })
   const [json, setJson] = useState<string>()
-  const show = useMutation({ mutationFn: exportText, onSuccess: setJson })
+  const show = useMutation({ mutationFn: () => exportText(options), onSuccess: setJson })
   const copy = useMutation({
     mutationFn: async () => {
-      const text = await exportText()
+      const text = await exportText(options)
       try {
         await navigator.clipboard.writeText(text)
         return true
@@ -44,6 +45,13 @@ function ExportForm({ onClose }: { onClose: () => void }) {
       }
     },
   })
+  /** Another choice makes another file: what was shown or copied before is not it. */
+  function choose(part: Partial<ExportOptions>) {
+    setOptions((current) => ({ ...current, ...part }))
+    setJson(undefined)
+    for (const action of [write, download, show, copy]) action.reset()
+  }
+
   const alreadyThere = write.error instanceof ApiError && write.error.status === 409 && write.error.message.includes('already there')
 
   if (write.data) {
@@ -51,6 +59,7 @@ function ExportForm({ onClose }: { onClose: () => void }) {
       <Stack gap="sm">
         <Text fz="sm">Written:</Text>
         <Code block>{write.data.path}</Code>
+        <ContentsNote summary={write.data.summary} />
         <Text fz="sm">On the other PC: start DCX Ops, then General / Settings, Import…</Text>
         <Group justify="flex-end">
           <Button onClick={onClose}>Close</Button>
@@ -67,7 +76,21 @@ function ExportForm({ onClose }: { onClose: () => void }) {
       }}
     >
       <Stack gap="sm">
-        <Text fz="sm">The file contains the keys and passwords as they are.</Text>
+        <Text fz="sm">
+          {options.withoutSshKeys ? 'The file contains the passwords of the config as they are.' : 'The file contains the keys and passwords as they are.'}
+        </Text>
+        <Switch
+          label="Without SSH keys"
+          description="No private and no public key. Hosts, the names of the keys they use, trusted host keys and the terminal alias stay in the file."
+          checked={options.withoutSshKeys}
+          onChange={(event) => choose({ withoutSshKeys: event.currentTarget.checked })}
+        />
+        <Switch
+          label="Without S3 settings"
+          description="Endpoint, region, bucket, prefix, path style, access key and secret key are not in the file."
+          checked={options.withoutS3}
+          onChange={(event) => choose({ withoutS3: event.currentTarget.checked })}
+        />
         {summary.data && <Contents summary={summary.data} />}
         <Group gap="xs">
           <Button variant="default" loading={copy.isPending} onClick={() => copy.mutate()}>
@@ -138,7 +161,7 @@ function ExportForm({ onClose }: { onClose: () => void }) {
 function Contents({ summary }: { summary: ExportSummary }) {
   return (
     <>
-      <Text fz="sm">{describe(summary)}</Text>
+      <ContentsNote summary={summary} />
       {summary.review.length > 0 && (
         <div>
           <Text fz="sm" fw={600} c="orange">

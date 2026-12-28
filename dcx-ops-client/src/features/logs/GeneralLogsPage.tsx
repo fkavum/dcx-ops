@@ -1,5 +1,6 @@
-import { Select } from '@mantine/core'
+import { Anchor, Select } from '@mantine/core'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { GeneralSectionProps } from '../../app/sections'
 import { EmptyState } from '../../components/EmptyState'
 import { Page } from '../../components/Page'
@@ -12,7 +13,13 @@ export default function GeneralLogsPage({ config }: GeneralSectionProps) {
   if (!project) {
     return (
       <Page title="Logs">
-        <EmptyState title="No projects">Add projects with services and logSources to the config.</EmptyState>
+        <EmptyState title="No projects yet">
+          Logs of several projects next to each other. First add a project, a service in it, and a log source:{' '}
+          <Anchor component={Link} to="/general/projects" inherit>
+            getting started
+          </Anchor>
+          .
+        </EmptyState>
       </Page>
     )
   }

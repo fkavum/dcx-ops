@@ -1,17 +1,31 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { api } from '../../api/client'
-import type { JobInfo, ScriptConfig } from '../../api/types'
+import { api, type FieldError } from '../../api/client'
+import type { JobInfo, ScriptArgConfig, ScriptConfig } from '../../api/types'
+import { usePathReport } from '../settings/api'
 
 // Twins of Features/Scripts/ScriptsController.cs
 
-/** Argument name to value; "true" / "false" for a flag. */
+/** Argument name to value; "true" / "false" for a flag, a line for each of several values. */
 export type ArgValues = Record<string, string>
 
-interface ScriptPreview {
+export interface ArgumentPreview {
+  name: string
+  /** What it adds to the command line; empty for nothing. */
+  text: string
+  /** The same with its default, or a made-up value. */
+  example: string
+  problem: string | null
+}
+
+export interface ScriptPreview {
   commandLine: string
   workingDirectory: string
   /** Why it cannot run like this. */
   problem: string | null
+  /** The problem again, for the fields of a draft. */
+  fields: FieldError[]
+  /** In the order of the script; also when it cannot run. */
+  arguments: ArgumentPreview[]
 }
 
 export interface ScriptRun {
@@ -20,29 +34,52 @@ export interface ScriptRun {
   session: string | null
 }
 
+/** A script and the values for its arguments. The draft of the editor goes over the stored script, or is a new one. */
+export interface ScriptRequest {
+  project: string | null
+  script: string | null
+  args: ArgValues
+  draft?: object
+}
+
 /** The backend builds the text, so what is shown is what runs. */
-export function useScriptPreview(project: string | null, script: string, args: ArgValues) {
+export function useScriptPreview(request: ScriptRequest, enabled = true) {
   return useQuery({
-    queryKey: ['scripts', 'preview', project, script, args],
-    queryFn: () => api.post<ScriptPreview>('/scripts/preview', { project, script, args }),
+    queryKey: ['scripts', 'preview', request],
+    queryFn: () => api.post<ScriptPreview>('/scripts/preview', request),
     placeholderData: keepPreviousData,
     gcTime: 0,
+    enabled,
   })
 }
 
 export const runScript = (project: string | null, script: string, args: ArgValues) =>
   api.post<ScriptRun>('/scripts/run', { project, script, args })
 
-export const defaultValues = (script: ScriptConfig): ArgValues =>
-  Object.fromEntries(script.args.filter(({ type }) => type !== 'fixed').map((arg) => [arg.name, arg.default ?? (arg.type === 'flag' ? 'false' : '')]))
+/** Runs the draft without saving it. */
+export const testRunScript = (request: ScriptRequest) => api.post<ScriptRun>('/scripts/test-run', request)
 
-const ROLE_GROUPS: Partial<Record<ScriptConfig['role'], string>> = {
-  runDocker: 'Run and stop',
-  runManual: 'Run and stop',
-  stop: 'Run and stop',
-  logs: 'Run and stop',
-  sync: 'Repos',
+/** For a preview, which only says whether a secret is set: the values stay in the form until the run. */
+export const maskSecrets = (args: ScriptArgConfig[], values: ArgValues): ArgValues => changeSecrets(args, values, (value) => (value ? '********' : ''))
+
+/** After a run: the next one asks again. */
+export const clearSecrets = (args: ScriptArgConfig[], values: ArgValues): ArgValues => changeSecrets(args, values, () => '')
+
+function changeSecrets(args: ScriptArgConfig[], values: ArgValues, change: (value: string) => string): ArgValues {
+  const names = new Set(args.filter(({ type }) => type === 'secret').map(({ name }) => name))
+  return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, names.has(name) ? change(value) : value]))
 }
 
-export const groupOf = (script: ScriptConfig) =>
-  script.group || ROLE_GROUPS[script.role] || (script.runner === 'screen' ? 'Builds' : 'Tools')
+export const defaultValue = (arg: Pick<ScriptArgConfig, 'type' | 'default'>) => arg.default ?? (arg.type === 'flag' ? 'false' : '')
+
+export const defaultValues = (script: ScriptConfig): ArgValues =>
+  Object.fromEntries(script.args.filter(({ type }) => type !== 'fixed').map((arg) => [arg.name, defaultValue(arg)]))
+
+export const groupOf = (script: Pick<ScriptConfig, 'group' | 'runner'>) => script.group || (script.runner === 'screen' ? 'Builds' : 'Tools')
+
+/** Absolute folders on this PC, for FolderField: where the paths of these scripts start, and the root of all projects. */
+export function useScriptFolder(project: string | null) {
+  const report = usePathReport().data
+  const base = report?.entries.find((entry) => entry.kind === 'root' && entry.project === project)?.path
+  return report && { base: base ?? report.projectsRoot, root: report.projectsRoot }
+}

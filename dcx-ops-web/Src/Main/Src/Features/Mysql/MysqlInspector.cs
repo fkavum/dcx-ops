@@ -33,14 +33,35 @@ public sealed class MysqlInspector(IConfigStore configStore, MysqlCommands comma
             FindProblem(target))
         {
             Environment = EnvironmentOf(target),
+            EnvironmentKind = KindOf(config, target),
             Server = ServerNameOf(target),
             BrowseProblem = FindProblem(target, forDumps: false),
         }).ToList();
     }
 
-    /// <summary>What the target says, else its host stands for the environment of the same name, as in the logs.</summary>
-    public string EnvironmentOf(MysqlTargetConfig target) =>
-        !string.IsNullOrWhiteSpace(target.Environment) ? target.Environment.Trim() : ssh.IsLocal(target.Host) ? "local" : target.Host!;
+    /// <summary>
+    /// The name of an environment of its projects. When the target does not say: "local" on this PC, else the environment of them that runs on its
+    /// host, and without one the name of the host.
+    /// </summary>
+    public string EnvironmentOf(MysqlTargetConfig target)
+    {
+        if (!string.IsNullOrWhiteSpace(target.Environment))
+        {
+            return target.Environment.Trim();
+        }
+
+        return ssh.IsLocal(target.Host) ? EnvironmentConfig.LocalName
+            : configStore.Config.Projects.Where(project => project.Databases.Contains(target.Name)).SelectMany(project => project.Environments)
+                .FirstOrDefault(environment => environment.Host == target.Host)?.Name ?? target.Host!;
+    }
+
+    /// <summary>What its projects say about the environment of this name, else any project.</summary>
+    private EEnvironmentKind KindOf(AppConfig config, MysqlTargetConfig target)
+    {
+        string name = EnvironmentOf(target);
+        return config.Projects.OrderByDescending(project => project.Databases.Contains(target.Name)).Select(project => project.FindEnvironment(name)).FirstOrDefault(found => found != null)?.Kind
+               ?? (name.Equals(EnvironmentConfig.LocalName, StringComparison.OrdinalIgnoreCase) ? EEnvironmentKind.Local : EEnvironmentKind.Other);
+    }
 
     public static string ServerNameOf(MysqlTargetConfig target) => MysqlNames.ServerNameOf(target.Server, target.Mode, target.Container, target.Address, target.Host);
 

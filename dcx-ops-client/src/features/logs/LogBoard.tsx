@@ -1,6 +1,7 @@
-import { Button, Select, Text } from '@mantine/core'
+import { Button, Group, Select, Text } from '@mantine/core'
 import { useLocalStorage } from '@mantine/hooks'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import type { AppConfig, ProjectConfig } from '../../api/types'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorNote } from '../../components/ErrorNote'
@@ -10,7 +11,7 @@ import { Panel } from '../../components/Panel'
 import { useLogGroups } from './api'
 import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { LogPane } from './LogPane'
-import { describe, refKey, useOpenLogs, type LogRef } from './selection'
+import { describe, findSource, refKey, useOpenLogs, type LogRef } from './selection'
 import { SourceGroups } from './SourceGroups'
 
 interface LogBoardProps {
@@ -27,19 +28,15 @@ export function LogBoard({ config, project, scope, projectPicker }: LogBoardProp
   const [stored, setOpen] = useOpenLogs(scope)
   const [lines, setLines] = useLocalStorage({ key: 'dcx-ops.logs.lines', defaultValue: '200', getInitialValueInEffect: false })
 
-  const find = (ref: LogRef) => {
-    const owner = config.projects.find(({ id }) => id === ref.project)
-    const source = owner?.services.find(({ name }) => name === ref.service)?.logSources.find(({ name }) => name === ref.source)
-    return owner && source && { owner, source }
-  }
+  const hasSources = project.services.some(({ environments }) => environments.some(({ logSources }) => logSources.length > 0))
+
   // The config may have changed since.
-  const open = stored.filter(find)
+  const open = stored.filter((ref) => findSource(config, ref))
   const isOpen = (ref: LogRef) => open.some((other) => refKey(other) === refKey(ref))
   const close = (ref: LogRef) => setOpen(open.filter((other) => refKey(other) !== refKey(ref)))
   const groups = useLogGroups()
   const groupsOf = (id: string) => groups.data?.find((entry) => entry.project === id)?.groups ?? []
-  const groupOf = (ref: LogRef) =>
-    groupsOf(ref.project).find(({ sources }) => sources.some(({ service, source }) => service === ref.service && source === ref.source))?.name
+  const groupOf = (ref: LogRef) => groupsOf(ref.project).find(({ name }) => name.toLowerCase() === ref.environment.toLowerCase())
 
   return (
     <Page
@@ -61,6 +58,9 @@ export function LogBoard({ config, project, scope, projectPicker }: LogBoardProp
           <Button variant="default" disabled={open.length === 0} onClick={() => setOpen([])}>
             Close all
           </Button>
+          <Button component={Link} to={`/projects/${project.id}/logs/edit`} variant="default">
+            Edit sources
+          </Button>
         </>
       }
     >
@@ -69,6 +69,7 @@ export function LogBoard({ config, project, scope, projectPicker }: LogBoardProp
         <Panel flush title="Sources" hint="Click to open or close" actions={projectPicker}>
           <SourceGroups
             key={project.id}
+            config={config}
             project={project}
             groups={groupsOf(project.id)}
             isOpen={isOpen}
@@ -78,11 +79,22 @@ export function LogBoard({ config, project, scope, projectPicker }: LogBoardProp
         </Panel>
       </div>
       {open.length === 0 ? (
-        <EmptyState title="No log open">Pick one or more sources above. They stay picked until you close them.</EmptyState>
+        hasSources ? (
+          <EmptyState title="No log open">Pick one or more sources above. They stay picked until you close them.</EmptyState>
+        ) : (
+          <EmptyState title="No log sources yet">
+            A log source is the output of a container, or a log file that a service writes, on this PC or on a server. Once it is added, one click follows it live, next to others.
+            <Group justify="center" mt="sm">
+              <Button component={Link} to={`/projects/${project.id}/logs/edit?add=local`}>
+                Add the first log source
+              </Button>
+            </Group>
+          </EmptyState>
+        )
       ) : (
         <PaneGrid>
           {open.map((ref) => {
-            const { owner, source } = find(ref)!
+            const { project: owner, place, source } = findSource(config, ref)!
             const group = groupOf(ref)
             return (
               <LogPane
@@ -90,8 +102,8 @@ export function LogBoard({ config, project, scope, projectPicker }: LogBoardProp
                 source={ref}
                 lines={Number(lines)}
                 title={`${scope === owner.id ? '' : `${owner.name} `}${ref.service} · ${source.name}`}
-                tag={group && <EnvironmentTag name={group} />}
-                hint={describe(source)}
+                tag={group && <EnvironmentTag name={group.name} look={group} />}
+                hint={describe(source, place, group?.host)}
                 onClose={() => close(ref)}
               />
             )

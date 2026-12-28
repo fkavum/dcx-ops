@@ -52,10 +52,15 @@ public static class PathReporter
             AddScripts(project, project.Scripts);
             foreach (ServiceConfig service in project.Services)
             {
-                foreach (LogSourceConfig source in service.LogSources.Where(source => source.Type == ELogSourceType.File && !string.IsNullOrEmpty(source.Path)))
+                foreach (ServiceEnvironmentConfig place in service.Environments)
                 {
-                    // The file itself may not be there yet today; its folder is what the config has to get right.
-                    Add(project, source.Host, "log", $"{service.Name} / {source.Name}", source.Path!, path => Directory.Exists(FolderOfPattern(path)));
+                    foreach (LogSourceConfig source in place.LogSources.Where(source => source.Type == ELogSourceType.File && !string.IsNullOrEmpty(source.Path)))
+                    {
+                        // The file itself may not be there yet today; its folder is what the config has to get right.
+                        Add(project, () => project.FindEnvironment(place.Environment) is { } environment ? config.HostOf(environment)
+                                : throw ApiException.BadRequest($"There is no environment \"{place.Environment}\" in this project."),
+                            "log", $"{service.Name} / {place.Environment} / {source.Name}", source.Path!, path => Directory.Exists(FolderOfPattern(path)));
+                    }
                 }
             }
         }
@@ -73,20 +78,22 @@ public static class PathReporter
         {
             foreach (ScriptConfig script in scripts)
             {
-                bool useTwin = OperatingSystem.IsWindows() && config.IsLocalHost(script.Host) && !string.IsNullOrEmpty(script.WindowsPath);
-                Add(project, script.Host, "script", script.Name, useTwin ? script.WindowsPath! : script.Path, File.Exists);
+                bool useTwin = OperatingSystem.IsWindows() && string.IsNullOrEmpty(script.Host) && string.IsNullOrEmpty(script.Environment) && !string.IsNullOrEmpty(script.WindowsPath);
+                string? Host() => config.HostOf(project, script);
+                Add(project, Host, "script", script.Name, useTwin ? script.WindowsPath! : script.Path, File.Exists);
                 if (!string.IsNullOrEmpty(script.WorkingDirectory))
                 {
-                    Add(project, script.Host, "workingDirectory", script.Name, script.WorkingDirectory, Directory.Exists);
+                    Add(project, Host, "workingDirectory", script.Name, script.WorkingDirectory, Directory.Exists);
                 }
             }
         }
 
-        void Add(ProjectConfig? project, string? host, string kind, string name, string configured, Func<string, bool> exists)
+        void Add(ProjectConfig? project, Func<string?> getHost, string kind, string name, string configured, Func<string, bool> exists)
         {
-            ConfigPaths paths = ConfigPaths.For(config, project, host);
             try
             {
+                string? host = getHost();
+                ConfigPaths paths = ConfigPaths.For(config, project, host);
                 string path = paths.Resolve(configured);
                 EPathState state = paths.IsRemote ? EPathState.Remote : exists(path) ? EPathState.Found : EPathState.Missing;
                 entries.Add(new PathEntry(project?.Id, kind, name, configured, paths.IsRemote ? $"{host}:{path}" : path, state));

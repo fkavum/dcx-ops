@@ -7,7 +7,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 /** What is lost by cancelling. Nothing worth a question for other jobs: they can be started again. */
 function warning({ kind, meta }: JobInfo): string | undefined {
   if (kind === 'mysql-restore') return `If the load has begun, ${meta.database} on ${meta.target} is left partly restored.`
-  if (kind === 'service' && meta.mode === 'manual') return 'The service runs in this job and stops with it.'
+  if (kind === 'service' && meta.runsIn === 'Process') return 'The service runs in this job and stops with it.'
   return undefined
 }
 
