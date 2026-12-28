@@ -1,0 +1,10 @@
+services:
+  site:
+    image: dcxdemo-box
+    container_name: dcxdemo-blog
+    init: true
+    command: node /srv/apps/acme-shop/services/acme.mjs web
+    environment: { DEMO_ENV: blog, PORT: 8080, TZ: "${DEMO_TZ:-UTC}" }
+    ports: ["127.0.0.1:20799:8080"]
+networks:
+  default: { name: dcxdemo-blog }

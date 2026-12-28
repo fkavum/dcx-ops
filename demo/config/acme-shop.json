@@ -1,0 +1,1018 @@
+{
+  "id": "acme-shop",
+  "name": "Acme Shop",
+  "description": "Web shop, API, worker and the mobile apps",
+  "rootPath": "acme-shop",
+  "environments": [
+    {
+      "name": "local",
+      "kind": "local",
+      "endpoints": [
+        {
+          "name": "shop",
+          "kind": "http",
+          "url": "http://localhost:20791/health"
+        },
+        {
+          "name": "api",
+          "kind": "http",
+          "url": "http://localhost:20792/health"
+        }
+      ]
+    },
+    {
+      "name": "dev",
+      "kind": "development",
+      "host": "dev",
+      "endpoints": [
+        {
+          "name": "shop",
+          "kind": "http",
+          "url": "http://localhost:20796/health"
+        },
+        {
+          "name": "api",
+          "kind": "http",
+          "url": "http://localhost:20796/api/health"
+        },
+        {
+          "name": "search",
+          "kind": "http",
+          "url": "http://localhost:20796/search/health"
+        },
+        {
+          "name": "live updates",
+          "kind": "http",
+          "url": "http://localhost:20796/ws",
+          "expectedStatus": 400
+        }
+      ]
+    },
+    {
+      "name": "prod",
+      "kind": "production",
+      "host": "prod",
+      "endpoints": [
+        {
+          "name": "shop",
+          "kind": "http",
+          "url": "http://localhost:20797/health",
+          "notify": {
+            "enabled": true
+          }
+        },
+        {
+          "name": "api",
+          "kind": "http",
+          "url": "http://localhost:20797/api/health",
+          "notify": {
+            "enabled": true
+          }
+        },
+        {
+          "name": "live updates",
+          "kind": "http",
+          "url": "http://localhost:20797/ws",
+          "expectedStatus": 400
+        },
+        {
+          "name": "checkout tcp",
+          "kind": "tcp",
+          "address": "localhost:20797"
+        },
+        {
+          "name": "help pages",
+          "kind": "http",
+          "url": "https://example.com",
+          "certificateNotify": {
+            "enabled": true
+          }
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "name": "web",
+      "description": "The shop's pages",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "dcxdemo-web",
+          "ports": [
+            20791
+          ],
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        },
+        {
+          "environment": "dev",
+          "container": "dcxdemo-dev-web",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            },
+            {
+              "name": "file",
+              "type": "file",
+              "path": "acme-shop/logs/web-%DATE:yyyy-MM-dd%.log"
+            }
+          ]
+        },
+        {
+          "environment": "prod",
+          "container": "dcxdemo-prod-web",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            },
+            {
+              "name": "file",
+              "type": "file",
+              "path": "acme-shop/logs/web-%DATE:yyyy-MM-dd%.log"
+            }
+          ]
+        }
+      ],
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "web"
+          }
+        },
+        {
+          "mode": "source",
+          "kind": "command",
+          "command": {
+            "program": "node",
+            "args": [
+              "services/acme.mjs",
+              "web"
+            ],
+            "env": {
+              "PORT": "20791"
+            }
+          },
+          "readyPort": 20791,
+          "readySeconds": 20
+        }
+      ],
+      "stop": {
+        "kind": "composeStop"
+      }
+    },
+    {
+      "name": "api",
+      "description": "Orders, payments, search",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "dcxdemo-api",
+          "ports": [
+            20792
+          ],
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            },
+            {
+              "name": "file",
+              "type": "file",
+              "path": "logs/api-%DATE:yyyy-MM-dd%.log"
+            }
+          ]
+        },
+        {
+          "environment": "dev",
+          "container": "dcxdemo-dev-api",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            },
+            {
+              "name": "file",
+              "type": "file",
+              "path": "acme-shop/logs/api-%DATE:yyyy-MM-dd%.log"
+            }
+          ]
+        },
+        {
+          "environment": "prod",
+          "container": "dcxdemo-prod-api",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            },
+            {
+              "name": "file",
+              "type": "file",
+              "path": "acme-shop/logs/api-%DATE:yyyy-MM-dd%.log"
+            }
+          ]
+        }
+      ],
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "api"
+          }
+        },
+        {
+          "mode": "source",
+          "kind": "command",
+          "command": {
+            "program": "node",
+            "args": [
+              "services/acme.mjs",
+              "api"
+            ],
+            "env": {
+              "PORT": "20792",
+              "LOG_DIR": "logs"
+            }
+          },
+          "readyPort": 20792,
+          "readySeconds": 20
+        }
+      ],
+      "stop": {
+        "kind": "composeStop"
+      },
+      "notify": {
+        "enabled": true
+      }
+    },
+    {
+      "name": "worker",
+      "description": "Receipts, images, stock",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "dcxdemo-worker",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        },
+        {
+          "environment": "dev",
+          "container": "dcxdemo-dev-worker",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        },
+        {
+          "environment": "prod",
+          "container": "dcxdemo-prod-worker",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        }
+      ],
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "worker"
+          }
+        },
+        {
+          "mode": "source",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "worker"
+          }
+        }
+      ],
+      "stop": {
+        "kind": "composeStop"
+      }
+    },
+    {
+      "name": "mysql",
+      "description": "The database",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "dcxdemo-mysql",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        },
+        {
+          "environment": "dev",
+          "container": "dcxdemo-dev-mysql",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        },
+        {
+          "environment": "prod",
+          "container": "dcxdemo-prod-mysql",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        }
+      ],
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "mysql"
+          }
+        },
+        {
+          "mode": "source",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "mysql"
+          }
+        }
+      ],
+      "stop": {
+        "kind": "composeStop"
+      }
+    },
+    {
+      "name": "cache",
+      "description": "Cache and queue, Valkey",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "dcxdemo-cache",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        }
+      ],
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "cache"
+          }
+        },
+        {
+          "mode": "source",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-shop",
+            "service": "cache"
+          }
+        }
+      ],
+      "stop": {
+        "kind": "composeStop"
+      }
+    }
+  ],
+  "modes": [
+    {
+      "id": "docker",
+      "name": "In Docker",
+      "runsIn": "docker"
+    },
+    {
+      "id": "source",
+      "name": "From source",
+      "runsIn": "process"
+    }
+  ],
+  "stop": {
+    "kind": "services"
+  },
+  "scripts": [
+    {
+      "id": "run-all",
+      "name": "Start everything",
+      "group": "Run and stop",
+      "path": "tools/run-all.sh",
+      "args": [
+        {
+          "name": "Recreate",
+          "type": "flag",
+          "format": "--force-recreate",
+          "default": "false",
+          "help": "new containers, also when nothing changed"
+        },
+        {
+          "name": "More",
+          "type": "extra",
+          "help": "passed on to docker compose up"
+        }
+      ]
+    },
+    {
+      "id": "ios-build",
+      "name": "Build the iOS app",
+      "group": "Mobile builds",
+      "description": "Builds, signs and uploads on the build Mac. Goes on when you close the laptop.",
+      "host": "build-mac",
+      "runner": "screen",
+      "notifyEnd": "on",
+      "path": "acme-shop/tools/ios-build.sh",
+      "args": [
+        {
+          "name": "Version",
+          "type": "text",
+          "format": "--version={value}",
+          "required": true,
+          "default": "4.12.0"
+        },
+        {
+          "name": "Lane",
+          "type": "choice",
+          "format": "--lane={value}",
+          "choices": [
+            "testflight",
+            "adhoc"
+          ],
+          "choiceLabels": {
+            "testflight": "TestFlight",
+            "adhoc": "Ad hoc, for test phones"
+          },
+          "default": "testflight"
+        },
+        {
+          "name": "Keychain password",
+          "type": "secret",
+          "variable": "KEYCHAIN_PASSWORD",
+          "help": "empty: the script asks, and you answer it below its output"
+        },
+        {
+          "name": "Clean build",
+          "type": "flag",
+          "format": "--clean",
+          "default": "false",
+          "help": "removes DerivedData first"
+        }
+      ]
+    },
+    {
+      "id": "android-build",
+      "name": "Build the Android app",
+      "group": "Mobile builds",
+      "host": "build-mac",
+      "runner": "screen",
+      "notifyEnd": "onFailure",
+      "path": "acme-shop/tools/android-build.sh",
+      "args": [
+        {
+          "name": "Flavor",
+          "type": "choice",
+          "format": "--flavor={value}",
+          "choices": [
+            "production",
+            "staging"
+          ],
+          "choiceLabels": {
+            "production": "Production",
+            "staging": "Staging"
+          },
+          "default": "production"
+        },
+        {
+          "name": "Artifacts",
+          "type": "choice",
+          "format": "--artifacts={value}",
+          "choices": [
+            "aab",
+            "apk"
+          ],
+          "choiceLabels": {
+            "aab": "App bundle (.aab)",
+            "apk": "APK"
+          },
+          "multiple": true,
+          "separator": ",",
+          "default": "aab"
+        },
+        {
+          "name": "Workers",
+          "type": "number",
+          "format": "--workers={value}",
+          "min": 1,
+          "max": 16,
+          "default": "8"
+        },
+        {
+          "name": "Keystore password",
+          "type": "secret",
+          "variable": "KEYSTORE_PASSWORD",
+          "help": "empty: the script asks"
+        }
+      ]
+    },
+    {
+      "id": "clean-build-machine",
+      "name": "Clean the build Mac",
+      "group": "Mobile builds",
+      "host": "build-mac",
+      "confirm": true,
+      "path": "acme-shop/tools/clean-build-machine.sh",
+      "args": [
+        {
+          "name": "Dry run",
+          "type": "flag",
+          "format": "--dry-run",
+          "default": "true",
+          "help": "only report"
+        }
+      ]
+    },
+    {
+      "id": "build-images",
+      "name": "Build images",
+      "group": "Build and test",
+      "path": "tools/build-images.sh",
+      "args": [
+        {
+          "name": "Services",
+          "type": "choice",
+          "format": "--only={value}",
+          "choices": [
+            "web",
+            "api",
+            "worker"
+          ],
+          "multiple": true,
+          "separator": ",",
+          "default": "web\napi\nworker"
+        },
+        {
+          "name": "Platform",
+          "type": "choice",
+          "format": "--platform={value}",
+          "choices": [
+            "linux/arm64",
+            "linux/amd64"
+          ],
+          "choiceLabels": {
+            "linux/arm64": "ARM (this PC)",
+            "linux/amd64": "Intel (servers)"
+          },
+          "default": "linux/arm64"
+        },
+        {
+          "name": "No cache",
+          "type": "flag",
+          "format": "--no-cache",
+          "default": "false"
+        }
+      ]
+    },
+    {
+      "id": "unit-tests",
+      "name": "Unit tests",
+      "group": "Build and test",
+      "path": "tools/unit-tests.sh",
+      "args": [
+        {
+          "name": "Workers",
+          "type": "number",
+          "format": "--workers={value}",
+          "min": 1,
+          "max": 32,
+          "default": "4"
+        },
+        {
+          "name": "More",
+          "type": "extra",
+          "help": "passed on to vitest"
+        }
+      ]
+    },
+    {
+      "id": "e2e-tests",
+      "name": "End-to-end tests",
+      "group": "Build and test",
+      "service": "web",
+      "path": "tools/e2e-tests.sh",
+      "args": [
+        {
+          "name": "Browser",
+          "type": "choice",
+          "format": "--project={value}",
+          "choices": [
+            "chromium",
+            "webkit",
+            "firefox"
+          ],
+          "default": "chromium"
+        },
+        {
+          "name": "Show the browser",
+          "type": "flag",
+          "format": "--headed",
+          "default": "false"
+        }
+      ]
+    },
+    {
+      "id": "lint",
+      "name": "Lint",
+      "group": "Build and test",
+      "path": "tools/lint.sh",
+      "args": [
+        {
+          "name": "Fix",
+          "type": "flag",
+          "format": "--fix",
+          "default": "false",
+          "help": "change what can be changed by itself"
+        }
+      ]
+    },
+    {
+      "id": "tag-release",
+      "name": "Tag a release",
+      "group": "Release",
+      "confirm": true,
+      "path": "tools/tag-release.sh",
+      "args": [
+        {
+          "name": "Version",
+          "type": "text",
+          "required": true,
+          "help": "e.g. 4.13.0"
+        },
+        {
+          "name": "Channel",
+          "type": "choice",
+          "format": "--channel {value}",
+          "choices": [
+            "beta",
+            "stable"
+          ],
+          "choiceLabels": {
+            "beta": "Testers",
+            "stable": "Everybody"
+          },
+          "default": "beta"
+        },
+        {
+          "name": "Notes",
+          "type": "text",
+          "format": "--note={value}",
+          "multiple": true,
+          "help": "one on each line"
+        },
+        {
+          "name": "yes",
+          "type": "fixed",
+          "format": "--yes"
+        },
+        {
+          "name": "Dry run",
+          "type": "flag",
+          "format": "--dry-run",
+          "default": "true",
+          "help": "only report; switch off to really do it"
+        }
+      ]
+    },
+    {
+      "id": "deploy-dev",
+      "name": "Deploy to dev",
+      "group": "Release",
+      "environment": "dev",
+      "path": "acme-shop/tools/deploy.sh",
+      "args": [
+        {
+          "name": "Tag",
+          "type": "text",
+          "format": "--tag={value}",
+          "required": true,
+          "default": "4.12.0"
+        },
+        {
+          "name": "Services",
+          "type": "choice",
+          "format": "--only={value}",
+          "choices": [
+            "web",
+            "api",
+            "worker"
+          ],
+          "multiple": true,
+          "separator": ",",
+          "default": "web\napi\nworker"
+        }
+      ]
+    },
+    {
+      "id": "deploy-prod",
+      "name": "Deploy to production",
+      "group": "Release",
+      "environment": "prod",
+      "runner": "screen",
+      "notifyEnd": "on",
+      "confirm": true,
+      "path": "acme-shop/tools/deploy.sh",
+      "args": [
+        {
+          "name": "Tag",
+          "type": "text",
+          "format": "--tag={value}",
+          "required": true,
+          "default": "4.12.0"
+        },
+        {
+          "name": "Services",
+          "type": "choice",
+          "format": "--only={value}",
+          "choices": [
+            "web",
+            "api",
+            "worker"
+          ],
+          "multiple": true,
+          "separator": ",",
+          "default": "web\napi\nworker"
+        }
+      ]
+    },
+    {
+      "id": "rollback-prod",
+      "name": "Roll back production",
+      "group": "Release",
+      "environment": "prod",
+      "confirm": true,
+      "path": "acme-shop/tools/rollback.sh",
+      "args": [
+        {
+          "name": "To",
+          "type": "text",
+          "help": "a tag; empty: the one before"
+        }
+      ]
+    },
+    {
+      "id": "migrate-dev",
+      "name": "Migrate dev",
+      "group": "Database",
+      "environment": "dev",
+      "path": "acme-shop/tools/migrate.sh",
+      "args": [
+        {
+          "name": "Up to",
+          "type": "text",
+          "format": "--to={value}"
+        },
+        {
+          "name": "Dry run",
+          "type": "flag",
+          "format": "--dry-run",
+          "default": "false"
+        }
+      ]
+    },
+    {
+      "id": "migrate-prod",
+      "name": "Migrate production",
+      "group": "Database",
+      "environment": "prod",
+      "confirm": true,
+      "path": "acme-shop/tools/migrate.sh",
+      "args": [
+        {
+          "name": "Up to",
+          "type": "text",
+          "format": "--to={value}"
+        },
+        {
+          "name": "Dry run",
+          "type": "flag",
+          "format": "--dry-run",
+          "default": "true",
+          "help": "only report; switch off to really do it"
+        }
+      ]
+    },
+    {
+      "id": "sales-report",
+      "name": "Sales report",
+      "group": "Database",
+      "description": "A real query on the database of dev",
+      "environment": "dev",
+      "path": "acme-shop/tools/sales-report.sh"
+    },
+    {
+      "id": "clear-cache-dev",
+      "name": "Clear the cache on dev",
+      "group": "Cache and search",
+      "environment": "dev",
+      "path": "acme-shop/tools/clear-cache.sh",
+      "args": [
+        {
+          "name": "What",
+          "type": "choice",
+          "format": "--scope={value}",
+          "choices": [
+            "products",
+            "pages",
+            "sessions"
+          ],
+          "choiceLabels": {
+            "products": "Products",
+            "pages": "Pages",
+            "sessions": "Sessions (logs everybody out)"
+          },
+          "multiple": true,
+          "default": "products\npages"
+        }
+      ]
+    },
+    {
+      "id": "clear-cache-prod",
+      "name": "Clear the cache on production",
+      "group": "Cache and search",
+      "environment": "prod",
+      "confirm": true,
+      "path": "acme-shop/tools/clear-cache.sh",
+      "args": [
+        {
+          "name": "What",
+          "type": "choice",
+          "format": "--scope={value}",
+          "choices": [
+            "products",
+            "pages"
+          ],
+          "choiceLabels": {
+            "products": "Products",
+            "pages": "Pages"
+          },
+          "multiple": true,
+          "default": "products"
+        }
+      ]
+    },
+    {
+      "id": "warm-cache",
+      "name": "Warm the cache on production",
+      "group": "Cache and search",
+      "environment": "prod",
+      "runner": "screen",
+      "path": "acme-shop/tools/warm-cache.sh",
+      "args": [
+        {
+          "name": "Requests at once",
+          "type": "number",
+          "format": "--parallel={value}",
+          "min": 1,
+          "max": 50,
+          "default": "8"
+        }
+      ]
+    },
+    {
+      "id": "reindex",
+      "name": "Rebuild the search index",
+      "group": "Cache and search",
+      "description": "Asks before it switches to the new index",
+      "environment": "dev",
+      "runner": "screen",
+      "path": "acme-shop/tools/reindex.sh"
+    },
+    {
+      "id": "vouchers",
+      "name": "Create vouchers",
+      "group": "Tools",
+      "path": "tools/vouchers.sh",
+      "args": [
+        {
+          "name": "How many",
+          "type": "number",
+          "format": "--count={value}",
+          "min": 1,
+          "max": 500,
+          "default": "5"
+        },
+        {
+          "name": "Prefix",
+          "type": "text",
+          "format": "--prefix={value}",
+          "default": "ACME"
+        },
+        {
+          "name": "Percent",
+          "type": "number",
+          "format": "--percent={value}",
+          "min": 1,
+          "max": 90,
+          "default": "10"
+        }
+      ]
+    }
+  ],
+  "logAlerts": [
+    {
+      "name": "Payments fail",
+      "service": "api",
+      "environment": "prod",
+      "source": "docker",
+      "pattern": "payment failed",
+      "count": 3,
+      "withinMinutes": 10,
+      "cooldownMinutes": 60,
+      "notify": {
+        "enabled": true
+      }
+    },
+    {
+      "name": "Errors on dev",
+      "environment": "dev",
+      "pattern": "\\b(ERROR|502)\\b",
+      "regex": true,
+      "ignore": "SMTP 451",
+      "count": 5,
+      "withinMinutes": 5,
+      "cooldownMinutes": 60
+    }
+  ],
+  "databases": [
+    "shop-local",
+    "shop-dev",
+    "shop-prod"
+  ],
+  "repos": [
+    {
+      "folder": "acme-shop",
+      "url": "/tmp/dcxdemo/git/acme-shop.git",
+      "branch": "main"
+    },
+    {
+      "folder": "acme-mobile",
+      "url": "/tmp/dcxdemo/git/acme-mobile.git",
+      "branch": "main"
+    }
+  ]
+}

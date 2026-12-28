@@ -1,0 +1,101 @@
+# What Acme Shop has "elsewhere": three hosts with sshd, the containers of dev and prod, and an S3 storage. All on this PC.
+x-box: &box
+  image: dcxdemo-box
+  init: true
+  restart: unless-stopped
+  logging: { options: { max-size: 5m, max-file: "2" } }
+x-mysql: &mysql
+  image: mysql:8.0
+  restart: unless-stopped
+  command: --performance-schema=OFF --innodb-buffer-pool-size=48M --skip-log-bin
+  logging: { options: { max-size: 5m, max-file: "2" } }
+
+services:
+  host-build:
+    <<: *box
+    container_name: dcxdemo-host-build
+    entrypoint: /entrypoint.sh
+    hostname: build-mac
+    environment: { DEMO_ROLE: build, DEMO_PUBLIC_KEY: "${DEMO_PUBLIC_KEY}", TZ: "${DEMO_TZ}" }
+    ports: ["127.0.0.1:20793:22"]
+  host-dev:
+    <<: *box
+    container_name: dcxdemo-host-dev
+    entrypoint: /entrypoint.sh
+    hostname: dev
+    environment: { DEMO_ROLE: dev, DEMO_PUBLIC_KEY: "${DEMO_PUBLIC_KEY}", TZ: "${DEMO_TZ}" }
+    ports: ["127.0.0.1:20794:22"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+  host-prod:
+    <<: *box
+    container_name: dcxdemo-host-prod
+    entrypoint: /entrypoint.sh
+    hostname: prod
+    environment: { DEMO_ROLE: prod, DEMO_PUBLIC_KEY: "${DEMO_PUBLIC_KEY}", TZ: "${DEMO_TZ}" }
+    ports: ["127.0.0.1:20795:22"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+  dev-web:
+    <<: *box
+    container_name: dcxdemo-dev-web
+    command: node /srv/apps/acme-shop/services/acme.mjs web
+    environment: { DEMO_ENV: dev, PORT: 8080, TZ: "${DEMO_TZ}" }
+    ports: ["127.0.0.1:20796:8080"]
+  dev-api:
+    <<: *box
+    container_name: dcxdemo-dev-api
+    command: node /srv/apps/acme-shop/services/acme.mjs api
+    environment: { DEMO_ENV: dev, TZ: "${DEMO_TZ}" }
+  dev-worker:
+    <<: *box
+    container_name: dcxdemo-dev-worker
+    command: node /srv/apps/acme-shop/services/acme.mjs worker
+    environment: { DEMO_ENV: dev, TZ: "${DEMO_TZ}" }
+  dev-mysql:
+    <<: *mysql
+    container_name: dcxdemo-dev-mysql
+    environment: { MYSQL_ROOT_PASSWORD: acme-demo-dev, MYSQL_DATABASE: acme_shop }
+    volumes: ["dev-mysql:/var/lib/mysql"]
+
+  prod-web:
+    <<: *box
+    container_name: dcxdemo-prod-web
+    command: node /srv/apps/acme-shop/services/acme.mjs web
+    environment: { DEMO_ENV: prod, PORT: 8080, TZ: "${DEMO_TZ}" }
+    ports: ["127.0.0.1:20797:8080"]
+  prod-api:
+    <<: *box
+    container_name: dcxdemo-prod-api
+    command: node /srv/apps/acme-shop/services/acme.mjs api
+    environment: { DEMO_ENV: prod, TZ: "${DEMO_TZ}" }
+  prod-worker:
+    <<: *box
+    container_name: dcxdemo-prod-worker
+    command: node /srv/apps/acme-shop/services/acme.mjs worker
+    environment: { DEMO_ENV: prod, TZ: "${DEMO_TZ}" }
+  prod-blog:
+    <<: *box
+    container_name: dcxdemo-prod-blog
+    command: node /srv/apps/acme-shop/services/acme.mjs web
+    environment: { DEMO_ENV: blog, TZ: "${DEMO_TZ}" }
+  prod-mysql:
+    <<: *mysql
+    container_name: dcxdemo-prod-mysql
+    environment: { MYSQL_ROOT_PASSWORD: acme-demo-prod, MYSQL_DATABASE: acme_shop }
+    volumes: ["prod-mysql:/var/lib/mysql"]
+
+  s3:
+    image: minio/minio:latest
+    container_name: dcxdemo-s3
+    restart: unless-stopped
+    command: server /data
+    environment: { MINIO_ROOT_USER: acmedemo, MINIO_ROOT_PASSWORD: acme-demo-storage }
+    ports: ["127.0.0.1:20798:9000"]
+    volumes: ["s3:/data"]
+
+volumes:
+  dev-mysql: { name: dcxdemo-dev-mysql }
+  prod-mysql: { name: dcxdemo-prod-mysql }
+  s3: { name: dcxdemo-s3 }
+networks:
+  default: { name: dcxdemo-hosts }

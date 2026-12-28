@@ -1,0 +1,43 @@
+{
+  // The demo instance only; made by demo/up.sh from demo/config/config.json. Nothing in it is real, not even the passwords.
+  "projectsRoot": "/tmp/dcxdemo/projects",
+  "hosts": [
+    { "name": "local", "kind": "local" },
+    { "name": "build-mac", "kind": "remote", "address": "127.0.0.1", "port": 20793, "user": "demo", "projectsRoot": "/srv/apps", "description": "iOS and Android builds" },
+    { "name": "dev", "kind": "remote", "address": "127.0.0.1", "port": 20794, "user": "demo", "projectsRoot": "/srv/apps", "description": "Development server", "notify": { "enabled": true } },
+    { "name": "prod", "kind": "remote", "address": "127.0.0.1", "port": 20795, "user": "demo", "projectsRoot": "/srv/apps", "description": "Production server", "notify": { "enabled": true } }
+  ],
+  "projects": [{ "id": "acme-shop" }, { "id": "acme-blog" }],
+  "general": {
+    "rootPath": ".",
+    "scripts": [
+      { "id": "check-everything", "name": "Check every project", "group": "Gates", "path": "shared/check-everything.sh" },
+      { "id": "disk-dev", "name": "Disk space on dev", "group": "Servers", "host": "dev", "path": "shared/disk-usage.sh", "args": [{ "name": "Warn at", "type": "number", "min": 50, "max": 99, "default": "80", "help": "percent" }] },
+      { "id": "disk-prod", "name": "Disk space on prod", "group": "Servers", "host": "prod", "path": "shared/disk-usage.sh", "args": [{ "name": "Warn at", "type": "number", "min": 50, "max": 99, "default": "80", "help": "percent" }] }
+    ]
+  },
+  "mysqlTargets": [
+    { "name": "shop-local", "mode": "container", "container": "dcxdemo-mysql", "database": "acme_shop", "user": "root", "password": "acme-demo-local", "environment": "local", "server": "shop" },
+    {
+      "name": "shop-dev", "mode": "container", "host": "dev", "container": "dcxdemo-dev-mysql", "database": "acme_shop", "user": "root", "password": "acme-demo-dev", "environment": "dev", "server": "shop",
+      "backup": { "enabled": false, "schedule": { "kind": "weekly", "days": ["monday", "thursday"], "time": "02:00" }, "upload": true, "keepLast": 4 }
+    },
+    {
+      "name": "shop-prod", "mode": "container", "host": "prod", "container": "dcxdemo-prod-mysql", "database": "acme_shop", "user": "root", "password": "acme-demo-prod", "environment": "prod", "server": "shop",
+      "protected": true, "notify": { "enabled": true },
+      "backup": {
+        "enabled": true, "schedule": { "kind": "daily", "time": "03:30" }, "upload": true, "keepLocal": false,
+        "keepLast": 3, "keepDays": 7, "keepWeeks": 4, "keepMonths": 6, "notify": { "enabled": true }
+      }
+    }
+  ],
+  "s3": { "endpoint": "http://localhost:20798", "region": "us-east-1", "bucket": "acme-backups", "accessKey": "acmedemo", "secretKey": "acme-demo-storage", "prefix": "", "forcePathStyle": true },
+  // Switched off: the demo sends nothing. The token has the right form and belongs to nobody.
+  "notifications": {
+    "channels": [{ "name": "Phone", "type": "telegram", "enabled": false, "botToken": "1234567890:AAdemo-not-a-real-token-0000000000000", "chatId": "100200300" }],
+    "status": { "failures": 2, "reminderHours": 6, "certificateDays": [14, 7, 1] }
+  },
+  "statusChecks": { "schedule": { "kind": "interval", "minutes": 5 } },
+  "ssh": { "dir": "/tmp/dcxdemo/ssh", "defaultKey": "acme" },
+  "tools": {}
+}

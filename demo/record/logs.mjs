@@ -1,0 +1,17 @@
+import { open, B, sleep, click, record, gif } from './lib.mjs'
+const { browser, page } = await open({ w: 1280, h: 860, dpr: 1, cursor: true })
+await page.goto(B + '/projects/acme-shop/logs'); await sleep(2500)
+const ca = page.getByRole('button', { name: 'Close all' }); if (await ca.isEnabled()) { await ca.click(); await sleep(800) }
+await page.mouse.move(700, 600)
+const r = record(page, 'frames-logs', 180); await sleep(1000)
+const d = page.getByRole('button', { name: 'docker' })
+await click(page, d.nth(1), 1600); await click(page, d.nth(6), 1600); await click(page, d.nth(10), 1200)
+await page.mouse.move(980, 760, { steps: 10 }); await sleep(5000)
+const find = page.getByPlaceholder(/Find in all/)
+await click(page, find, 300); await page.keyboard.type('payment', { delay: 140 }); await sleep(3500)
+await page.keyboard.press('Meta+a'); await page.keyboard.press('Backspace'); await sleep(600)
+await click(page, page.getByRole('button', { name: 'Errors' }).first(), 3500)
+await click(page, page.getByRole('button', { name: 'Fill the window' }).nth(1), 4500)
+await page.keyboard.press('Escape'); await sleep(1000)
+console.log('frames', await r.stop(), gif('frames-logs', '../../docs/media/logs.gif', { width: 1000, fps: 6 }))
+await browser.close()

@@ -1,0 +1,39 @@
+# The local services of Acme Shop. Started from the Services page of DCX Ops, or by up.sh.
+x-box: &box
+  image: dcxdemo-box
+  init: true
+  logging: { options: { max-size: 5m, max-file: "2" } }
+
+services:
+  web:
+    <<: *box
+    container_name: dcxdemo-web
+    command: node /srv/apps/acme-shop/services/acme.mjs web
+    environment: { DEMO_ENV: local, PORT: 8080, TZ: "${DEMO_TZ:-UTC}" }
+    ports: ["127.0.0.1:20791:8080"]
+  api:
+    <<: *box
+    container_name: dcxdemo-api
+    command: node /srv/apps/acme-shop/services/acme.mjs api
+    environment: { DEMO_ENV: local, PORT: 8080, LOG_DIR: /logs, TZ: "${DEMO_TZ:-UTC}" }
+    ports: ["127.0.0.1:20792:8080"]
+    volumes: ["${ACME_LOGS:-./logs}:/logs"]
+  worker:
+    <<: *box
+    container_name: dcxdemo-worker
+    command: node /srv/apps/acme-shop/services/acme.mjs worker
+    environment: { DEMO_ENV: local, TZ: "${DEMO_TZ:-UTC}" }
+  mysql:
+    image: mysql:8.0
+    container_name: dcxdemo-mysql
+    command: --performance-schema=OFF --innodb-buffer-pool-size=48M --skip-log-bin
+    environment: { MYSQL_ROOT_PASSWORD: acme-demo-local, MYSQL_DATABASE: acme_shop }
+    volumes: ["mysql:/var/lib/mysql"]
+  cache:
+    image: valkey/valkey:9.0-alpine
+    container_name: dcxdemo-cache
+
+volumes:
+  mysql: { name: dcxdemo-mysql }
+networks:
+  default: { name: dcxdemo-shop }

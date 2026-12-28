@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stands in front of the real docker, on this PC and inside the demo hosts: it only shows and touches containers of the demo, whatever else
+# runs on this machine.
+[ -f /etc/dcxdemo-docker ] && . /etc/dcxdemo-docker
+real="${DEMO_DOCKER_REAL:?}"
+scope="${DEMO_DOCKER_SCOPE:?}"
+refuse() { echo "docker (demo): only containers called $scope* can be used here." >&2; exit 1; }
+ours() { case "$1" in "$scope"*|dcx-ops-restore-test-*) return 0 ;; esac; return 1; }
+
+case "${1:-}" in
+  ps) shift; exec "$real" ps --filter "name=$scope" "$@" ;;
+  version|--version|info) exec "$real" "$@" ;;
+  stop|start|restart|rm)
+    found=
+    for arg in "${@:2}"; do
+      case "$arg" in -*) ;; *) ours "$arg" || refuse; found=1 ;; esac
+    done
+    [ -n "$found" ] || refuse
+    exec "$real" "$@" ;;
+  logs|exec|run|inspect)
+    for arg in "${@:2}"; do ours "$arg" && exec "$real" "$@"; done
+    refuse ;;
+  compose)
+    previous=
+    for arg in "$@"; do
+      [ "$previous" = -p ] && ours "$arg" && exec "$real" "$@"
+      previous="$arg"
+    done
+    refuse ;;
+  *) refuse ;;
+esac

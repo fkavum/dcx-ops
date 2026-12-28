@@ -1,0 +1,115 @@
+{
+  "id": "acme-blog",
+  "name": "Acme Blog",
+  "description": "A small static site",
+  "rootPath": "acme-blog",
+  "environments": [
+    {
+      "name": "local",
+      "kind": "local",
+      "endpoints": [
+        {
+          "name": "site",
+          "kind": "http",
+          "url": "http://localhost:20799/health"
+        }
+      ]
+    },
+    {
+      "name": "prod",
+      "kind": "production",
+      "host": "prod",
+      "endpoints": [
+        {
+          "name": "site",
+          "kind": "http",
+          "url": "http://localhost:20797/blog/health"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "name": "site",
+      "environments": [
+        {
+          "environment": "local",
+          "container": "dcxdemo-blog",
+          "ports": [
+            20799
+          ],
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        },
+        {
+          "environment": "prod",
+          "container": "dcxdemo-prod-blog",
+          "logSources": [
+            {
+              "name": "docker",
+              "type": "docker"
+            }
+          ]
+        }
+      ],
+      "start": [
+        {
+          "mode": "docker",
+          "kind": "compose",
+          "compose": {
+            "files": [
+              "docker-compose.yml"
+            ],
+            "projectName": "dcxdemo-blog",
+            "service": "site"
+          }
+        }
+      ],
+      "stop": {
+        "kind": "composeStop"
+      }
+    }
+  ],
+  "modes": [
+    {
+      "id": "docker",
+      "name": "In Docker",
+      "runsIn": "docker"
+    }
+  ],
+  "scripts": [
+    {
+      "id": "new-post",
+      "name": "New post",
+      "path": "tools/new-post.sh",
+      "args": [
+        {
+          "name": "Title",
+          "type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "name": "Publish",
+      "group": "Release",
+      "path": "tools/publish.sh",
+      "args": [
+        {
+          "name": "Where",
+          "type": "choice",
+          "choices": [
+            "preview",
+            "production"
+          ],
+          "default": "preview"
+        }
+      ]
+    }
+  ]
+}
