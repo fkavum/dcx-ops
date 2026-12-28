@@ -9,9 +9,12 @@ sections have that in one line on top, and a dot on each project tab tells how i
 |---|---|
 | online | checked, and as expected |
 | degraded | it answers, but not as it should: unexpected status code, a certificate that ends in less than 14 days, a refused login, an open ssh port without a working login, a database that is not there or whose host lets nobody in |
-| offline | nobody can use it: no answer, HTTP 5xx, a certificate that browsers refuse, a stopped container, a database on a host that does not answer |
+| offline | nobody can use it: no answer, HTTP 5xx, a certificate that browsers refuse, a stopped container, one of a Docker that does not run, a database on a host that does not answer |
 | not configured | nothing to check: a placeholder in the config, `"deployed": false`, the app's ssh not set up for a remote database, a missing program |
 | unknown | not checked yet, or the check could not tell |
+
+A bell on each line says whether you are told when it goes down; one click switches it on. What is told and when: [notifications.md](notifications.md#messages-about-the-status). A link with
+`?item=<id>` shows the line of one item.
 
 ## Why it does not work
 
@@ -53,9 +56,13 @@ project's page checks these only. An environment with `"deployed": false` is lis
 
 ## When
 
-While a page with a status on it is visible: every 5 minutes, or 1 or 15, or paused (chosen on a Status page, the same for all, kept in
-the browser). More open tabs do not mean more checks: the backend skips what is recent. What only concerns this PC is
-looked at every 15 seconds. With no page open nothing is checked, and nothing is stored: after a restart all is unknown.
+By the app itself, whether or not a page is open: every 5 minutes, or 1 or 15, or paused. That is one setting for the whole app, chosen on a Status page
+(`statusChecks.schedule` in the config takes any schedule, see [notifications.md](notifications.md#schedules)); the page says when the next round is. One round at the start of the app, one when the checks are switched on
+again, and one 20 seconds after the PC wakes up. It is the task `status-checks` on General / Background tasks.
+
+An open page adds what costs nothing: what concerns this PC every 15 seconds, and at once what was never checked, e.g. a database that was just added. ↻ and "Check all" check at any time, also while paused.
+
+The pages show the results since the start of the app. What other features hear about changes, and what is remembered across restarts: [notifications.md](notifications.md#status-events).
 
 ## Config
 
@@ -76,6 +83,7 @@ looked at every 15 seconds. With no page open nothing is checked, and nothing is
 |---|---|
 | `GET /api/status` | the last answers; checks nothing |
 | `POST /api/status/test-endpoint` | an endpoint as in the config, saved or not; answers when it is checked |
-| `POST /api/status/check` | `{ids?, project?, maxAgeSeconds?}`; starts the checks and returns at once, `checking` tells which run |
+| `POST /api/status/check` | `{ids?, project?, maxAgeSeconds?, fromPage?}`; starts the checks and returns at once, `checking` tells which run |
+| `GET`, `PUT /api/status/rounds` | the checks in the background; `{schedule?, paused?}` |
 
 A new kind of check: a probe that returns a `StatusResult`, and a line in `StatusCatalog`.

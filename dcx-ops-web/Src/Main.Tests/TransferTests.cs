@@ -410,6 +410,102 @@ public sealed class TransferTests : IDisposable
         Assert.Null(_new.Files.Config.Current.Config.S3); // the import replaces everything, also with nothing
     }
 
+    [Fact]
+    public async Task Notifications_TravelOrStayAway_LikeTheOtherParts()
+    {
+        const string channel = """{ "name": "Phone", "type": "telegram", "botToken": "1234567890:sentinel-token", "chatId": "42" }""";
+        const string own = """{ "channels": [ { "name": "Mine", "type": "discord", "webhookUrl": "https://discord.com/api/webhooks/1/own" } ] }""";
+        _old.Files.WriteConfig($$"""
+            { "ssh": { "dir": {{Json(_old.SshDir)}} }, "notifications": { "channels": [ {{channel}} ] },
+              "general": { "scripts": [ { "id": "s", "path": "s.sh", "env": { "BOT": "1234567890:sentinel-token" } } ] } }
+            """);
+        HttpClient client = _old.Factory.CreateClient();
+        ExportSummary all = (await client.GetFromJsonAsync<ExportSummary>("/api/transfer/export", AppJson.Options))!, less = (await client.GetFromJsonAsync<ExportSummary>("/api/transfer/export?withoutNotifications=true", AppJson.Options))!;
+        Assert.Equal((1, 0), (all.Channels, less.Channels));
+        Assert.Empty(all.Omitted);
+        Assert.Equal(["notifications"], less.Omitted);
+        Assert.Contains(less.Review, item => item.Where == "general/scripts/s/env/BOT");
+
+        // In the file, in all ways to export: complete, and with nothing of it.
+        string full = (await _old.Export.CreateAsync()).ToJson();
+        Assert.Contains("sentinel-token", full);
+        Assert.Equal(2, JsonNode.Parse(full)!["version"]!.GetValue<int>());
+        ExportResult written = await _old.Export.WriteAsync(new ExportRequest(_old.Files.Root, "less", false, WithoutNotifications: true));
+        HttpResponseMessage answer = await client.PostAsync("/api/transfer/export/text?withoutNotifications=true", null);
+        string text = (await answer.Content.ReadFromJsonAsync<ExportText>(AppJson.Options))!.Json;
+        Assert.All(new[] { text, File.ReadAllText(written.Path) }, content =>
+        {
+            Assert.DoesNotContain("sentinel-token", content);
+            Assert.DoesNotContain("Phone", content);
+            Assert.Equal("notifications", JsonNode.Parse(content)!["omitted"]!.AsArray().Single()!.ToString());
+            Assert.Equal(3, JsonNode.Parse(content)!["version"]!.GetValue<int>());
+        });
+
+        // Left out, and in a file from before there were notifications: what this PC has stays.
+        JsonNode older = JsonNode.Parse(text)!;
+        older.AsObject().Remove("omitted");
+        older["version"] = 2;
+        foreach (string file in new[] { text, older.ToJsonString() })
+        {
+            _new.Files.WriteConfig($$"""{ "ssh": { "dir": {{Json(_new.SshDir)}} }, "notifications": {{own}} }""");
+            (ImportPreview preview, ImportResult result) = await ImportAsync(file);
+            Assert.True(result.Ok, Text(result));
+            Assert.Contains("Mine", preview.Omitted.Single(part => part.Name == "notifications").Effect);
+            Assert.Equal("Mine", _new.Files.Config.Current.Config.Notifications!.Channels.Single().Name);
+            Assert.Equal(EStepState.Skipped, result.Steps.Single(step => step.Title == "Notifications").State);
+        }
+
+        // In it: replaced as a whole. The other PC had none: the same.
+        (_, ImportResult whole) = await ImportAsync(full);
+        Assert.True(whole.Ok, Text(whole));
+        Assert.Equal("1234567890:sentinel-token", _new.Files.Config.Current.Config.Notifications!.Channels.Single().BotToken);
+        _old.Files.WriteConfig($$"""{ "ssh": { "dir": {{Json(_old.SshDir)}} } }""");
+        string none = (await _old.Export.CreateAsync()).ToJson();
+        Assert.Contains("notifications", JsonNode.Parse(none)!["empty"]!.AsArray().Select(part => part!.ToString()));
+        await ImportAsync(none);
+        Assert.Null(_new.Files.Config.Current.Config.Notifications);
+
+        // On a PC without any it is left to do.
+        (_, ImportResult bare) = await ImportAsync(text);
+        Assert.Contains(bare.Todo, item => item.Link == "/general/settings#notifications");
+    }
+
+    [Fact]
+    public async Task BackupSchedules_ArriveSwitchedOff()
+    {
+        static string Config(string dir, string ssh, bool on, int keep) => $$"""
+            { "projectsRoot": {{Json(dir)}}, "ssh": { "dir": {{Json(ssh)}} }, "s3": { "bucket": "b", "accessKey": "access-key-1", "secretKey": "secret-key-1" }, "notifications": { "channels": [ { "name": "Phone" } ] },
+              "mysqlTargets": [
+                { "name": "a", "database": "x", "backup": { "enabled": {{(on ? "true" : "false")}}, "schedule": { "kind": "daily", "time": "04:00" }, "upload": true, "keepLast": {{keep}}, "notify": { "enabled": true, "channels": ["Phone"] } } },
+                { "name": "b", "database": "x", "backup": { "enabled": false } }, { "name": "c", "database": "x" } ] }
+            """;
+        _old.Files.WriteConfig(Config(_old.Files.Root, _old.SshDir, true, 5));
+
+        foreach (ExportFile file in new[] { await _old.Export.CreateAsync(), await _old.Export.CreateAsync(withoutSshKeys: true, withoutS3: true, withoutNotifications: true) })
+        {
+            File.Delete(_new.Files.Paths.ConfigFile);
+            for (int i = 0; i < 2; i++) // the second time nothing changes, and it is still to be done
+            {
+                (_, ImportResult result) = await ImportAsync(file.ToJson());
+                Assert.True(result.Ok, Text(result));
+                BackupConfig backup = _new.Files.Config.Current.Config.FindMysqlTarget("a")!.Backup!;
+                Assert.Equal((false, true, 5, "04:00", "Phone"), (backup.Enabled, backup.Upload, backup.KeepLast, backup.Schedule.Time, backup.Notify!.Channels!.Single()));
+                Assert.StartsWith("1 backup schedule was imported switched off: a.", result.Todo.Single(item => item.Link == "/general/databases").Text);
+                Assert.True(i == 0 || result.BackupDir == null);
+            }
+        }
+
+        // One that runs here already goes on, but not with other rules or another server.
+        _new.Files.WriteConfig(Config(_new.Root, _new.SshDir, true, 5));
+        string text = (await _old.Export.CreateAsync()).ToJson();
+        (_, ImportResult same) = await ImportAsync(text);
+        Assert.True(_new.Files.Config.Current.Config.FindMysqlTarget("a")!.Backup!.Enabled);
+        Assert.DoesNotContain(same.Todo, item => item.Link == "/general/databases");
+        _new.Files.WriteConfig(Config(_new.Root, _new.SshDir, true, 6));
+        await ImportAsync(text);
+        Assert.False(_new.Files.Config.Current.Config.FindMysqlTarget("a")!.Backup!.Enabled);
+    }
+
     /// <summary>As text; with a request of its own, the text in it is used.</summary>
     private async Task<(ImportPreview Preview, ImportResult Result)> ImportAsync(string text, ImportRequest? request = null)
     {

@@ -16,7 +16,7 @@ export function StatusChip({ label, text, entries }: { label: string; text: stri
         </UnstyledButton>
       </Popover.Target>
       <Popover.Dropdown p={0} maw="calc(100vw - 16px)" mah="60vh" style={{ overflow: 'auto' }}>
-        <StatusTable entries={entries} />
+        <StatusTable entries={entries} inPopover />
       </Popover.Dropdown>
     </Popover>
   )

@@ -12,6 +12,7 @@ import { MoveButtons } from '../../../components/MoveButtons'
 import { Page } from '../../../components/Page'
 import { Panel } from '../../../components/Panel'
 import { RemoveDialog } from '../../projects/RemoveDialog'
+import { AlertDialog } from '../alerts/AlertDialog'
 import { LogSourceDialog } from './LogSourceDialog'
 
 interface Row {
@@ -30,6 +31,7 @@ export default function LogSourcesEditor({ config, project }: ProjectSectionProp
   const change = useProjectChange()
   const [editing, setEditing] = useState<{ environment: string; service: string; source?: LogSourceConfig }>()
   const [removing, setRemoving] = useState<Row>()
+  const [watching, setWatching] = useState<Row>()
   const services = project.services.map(({ name }) => name)
   const nameOf = (environment: string) => project.environments.find(({ name }) => name.toLowerCase() === environment.toLowerCase())?.name
 
@@ -85,9 +87,12 @@ export default function LogSourcesEditor({ config, project }: ProjectSectionProp
     {
       key: 'actions',
       align: 'right',
-      width: 150,
+      width: 210,
       render: (row) => (
         <Group gap={4} justify="flex-end" wrap="nowrap">
+          <Button size="compact-xs" variant="subtle" aria-label={`Add an alert for ${row.service} ${row.source.name}`} title="A message when a line of this log matches" onClick={() => setWatching(row)}>
+            Alert…
+          </Button>
           <Button size="compact-xs" variant="subtle" aria-label={`Edit ${row.service} ${row.source.name}`} onClick={() => setEditing(row)}>
             Edit…
           </Button>
@@ -149,6 +154,7 @@ export default function LogSourcesEditor({ config, project }: ProjectSectionProp
         </Stack>
       )}
       {open && <LogSourceDialog key={`${open.environment}/${open.service}/${open.source?.name}`} config={config} project={project} environment={open.environment} service={open.service} source={open.source} onClose={close} />}
+      {watching && <AlertDialog config={config} project={project.id} start={{ service: watching.service, environment: watching.environment, source: watching.source.name }} onClose={() => setWatching(undefined)} />}
       {removing && (
         <RemoveDialog
           project={project.id}

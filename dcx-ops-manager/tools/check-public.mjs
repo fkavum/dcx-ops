@@ -66,7 +66,7 @@ function add(from, ...values) {
     words.set(word.toLowerCase(), { word, from })
   }
 }
-const isSecret = (from) => /password|value of|S3 key/.test(from)
+const isSecret = (from) => /password|value of|S3 key|notification secret/.test(from)
 const isAddress = (text) => /^\d+\.\d+\.\d+\.\d+$/.test(text) && !text.startsWith('127.') && text !== '0.0.0.0'
 
 /** "https://api.shop.example/x" and "api.shop.example:80": the host, and the domain it belongs to. */
@@ -145,6 +145,7 @@ function readConfig() {
     add('S3', config.s3.bucket, config.s3.prefix)
     add('S3 key', config.s3.accessKey, config.s3.secretKey)
   }
+  for (const { botToken, chatId, webhookUrl } of list(config.notifications?.channels)) add('notification secret', botToken, chatId, webhookUrl, webhookUrl?.split('/').pop())
   add('ssh', config.ssh?.defaultKey)
   addScripts('general', config.general?.scripts)
   addRepos('general', config.general?.repos)

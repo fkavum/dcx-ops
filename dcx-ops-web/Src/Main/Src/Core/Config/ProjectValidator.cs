@@ -64,6 +64,7 @@ public sealed partial class ProjectValidator
                 }
             }
 
+            RequireUnique("logAlerts", project.LogAlerts.Select(item => item.Name));
             RequireUniqueScripts(project.Scripts);
             return null;
         }
@@ -129,6 +130,7 @@ public sealed partial class ProjectValidator
         for (int i = 0; i < project.Services.Count; i++)
         {
             CheckService(root.Item("services", i, $"services/{project.Services[i].Name}"), project, project.Services[i]);
+            CheckNotify(root.Item("services", i, $"services/{project.Services[i].Name}"), project.Services[i].Notify);
         }
 
         for (int i = 0; i < project.Modes.Count; i++)
@@ -147,6 +149,11 @@ public sealed partial class ProjectValidator
             {
                 CheckCommand(at, stop.Command);
             }
+        }
+
+        for (int i = 0; i < project.LogAlerts.Count; i++)
+        {
+            CheckLogAlert(root.Item("logAlerts", i, $"logAlerts/{project.LogAlerts[i].Name}"), project, project.LogAlerts[i]);
         }
 
         CheckScripts(root, project.Scripts);
@@ -210,9 +217,19 @@ public sealed partial class ProjectValidator
         }
     }
 
+    private void CheckNotify(At at, NotifyConfig? notify)
+    {
+        foreach (string name in ConfigValidator.FindUnknownChannels(_config, notify))
+        {
+            Warning(at.Field("notify"), $"there is no notification channel \"{name}\" on this PC");
+        }
+    }
+
     private void CheckEndpoint(At at, EndpointConfig endpoint)
     {
         CheckLabel(at.Field("name"), endpoint.Name);
+        CheckNotify(at, endpoint.Notify);
+        CheckNotify(at, endpoint.CertificateNotify);
         if (endpoint.Kind == EEndpointKind.Http)
         {
             if (string.IsNullOrWhiteSpace(endpoint.Url))
@@ -339,6 +356,60 @@ public sealed partial class ProjectValidator
         else if (environment is { IsLocal: false })
         {
             CheckRemotePath(at.Field("path"), environment.Host, source.Path);
+        }
+    }
+
+    private void CheckLogAlert(At at, ProjectConfig project, LogAlertConfig rule)
+    {
+        CheckLabel(at.Field("name"), rule.Name);
+        CheckNotify(at, rule.Notify);
+        ServiceConfig? service = project.FindService(rule.Service);
+        if (!string.IsNullOrEmpty(rule.Service) && service == null)
+        {
+            Reference(at.Field("service"), $"there is no service \"{rule.Service}\" in this project");
+        }
+
+        if (!string.IsNullOrEmpty(rule.Environment) && project.FindEnvironment(rule.Environment) == null)
+        {
+            Reference(at.Field("environment"), $"there is no environment \"{rule.Environment}\" in this project");
+        }
+
+        if (!string.IsNullOrEmpty(rule.Source))
+        {
+            if (string.IsNullOrEmpty(rule.Service) || string.IsNullOrEmpty(rule.Environment))
+            {
+                Error(at.Field("source"), "a single log source needs its service and environment too");
+            }
+            else if (service?.In(rule.Environment)?.LogSources.All(source => source.Name != rule.Source) ?? service != null)
+            {
+                Reference(at.Field("source"), $"{rule.Service} has no log source \"{rule.Source}\" in {rule.Environment}");
+            }
+        }
+
+        if (string.IsNullOrEmpty(rule.Pattern))
+        {
+            Error(at.Field("pattern"), "pattern is not set");
+        }
+        else if (LogPattern.FindProblem(rule.Pattern, rule.Regex, rule.MatchCase) is { } problem)
+        {
+            Error(at.Field("pattern"), problem);
+        }
+
+        if (!string.IsNullOrEmpty(rule.Ignore) && LogPattern.FindProblem(rule.Ignore, rule.Regex, rule.MatchCase) is { } ignoreProblem)
+        {
+            Error(at.Field("ignore"), ignoreProblem);
+        }
+
+        CheckRange("count", rule.Count, 10_000);
+        CheckRange("withinMinutes", rule.WithinMinutes, 24 * 60);
+        CheckRange("cooldownMinutes", rule.CooldownMinutes, 7 * 24 * 60);
+
+        void CheckRange(string field, int value, int max)
+        {
+            if (value < 1 || value > max)
+            {
+                Error(at.Field(field), $"between 1 and {max}");
+            }
         }
     }
 

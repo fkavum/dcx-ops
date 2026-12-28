@@ -5,6 +5,7 @@ import { ErrorNote } from '../../components/ErrorNote'
 import { formatDuration, formatTime } from '../../components/format'
 import { TerminalPane } from '../../components/TerminalPane'
 import { CancelJobButton } from './CancelJobButton'
+import { JobEndSwitch } from './JobEndSwitch'
 
 /** One job: what it runs, cancel, live output. Fills the height it is given, like TerminalPane. */
 export function JobView({ jobId }: { jobId: string }) {
@@ -25,6 +26,7 @@ export function JobView({ jobId }: { jobId: string }) {
           </Text>
         </div>
         <Group gap="xs" wrap="nowrap">
+          {!isFinished(state) && <JobEndSwitch jobId={jobId} />}
           <Anchor href={`/api/jobs/${jobId}/output`} fz="xs">
             Download output
           </Anchor>

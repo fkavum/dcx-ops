@@ -10,6 +10,7 @@ import { formatBytes, formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
 import { stateOf } from '../status/api'
 import { stateLabels } from '../status/states'
+import { useBackupMarks } from './backups/api'
 import { canUpload, deleteDump, useStartJob, type Dump, type TargetInfo, type useDumps } from './api'
 import { isBlocked, useTargetStates } from './state'
 import { browseUrl } from './viewer/links'
@@ -30,6 +31,11 @@ interface DumpsPanelProps {
 export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, onDeleted }: DumpsPanelProps) {
   const upload = useStartJob<{ file: string }>('bucket/upload', onStarted)
   const download = useStartJob<{ file: string }>('bucket/download', onStarted)
+  const testRestore = useStartJob<{ source: 'local' | 's3'; file: string }>('backups/restore-test', onStarted)
+  const [testing, setTesting] = useState<Dump>()
+  const marks = useBackupMarks().data
+  const scheduledFiles = new Set(marks?.scheduled)
+  const placesToGo = (dump: Dump) => (marks?.next ?? []).filter(({ file }) => file === dump.file).map(({ place }) => (place === 's3' ? 'in S3' : 'on this PC'))
   const [deleting, setDeleting] = useState<{ dump: Dump; where: 'local' | 'bucket' }>()
   const [filter, setFilter] = useState<string | null>(null)
 
@@ -68,6 +74,12 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
             {dump.details?.schemaOnly && <Badge color="gray" tt="none">structure only</Badge>}
             {dump.details?.partial && <Badge color="gray" tt="none">{dump.details.tables.length + dump.details.views.length} tables</Badge>}
             {dump.details?.beforeRestore && <Badge color="gray" tt="none">before a restore</Badge>}
+            {dump.details?.scheduled || scheduledFiles.has(dump.file) ? <Badge tt="none">scheduled</Badge> : marks && !dump.details?.beforeRestore && <Badge color="gray" tt="none">by hand</Badge>}
+            {placesToGo(dump).length > 0 && (
+              <Tooltip label={`The rules of its schedule delete it after the next good backup: ${placesToGo(dump).join(' and ')}`}>
+                <Badge color="orange" tt="none">removed next</Badge>
+              </Tooltip>
+            )}
           </Group>
           <Text c="dimmed" fz="xs" ff="monospace">
             {dump.file}
@@ -121,16 +133,18 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
           </Button>
           <Menu position="bottom-end">
             <Menu.Target>
-              <Button size="compact-xs" variant="default">
-                Delete
+              <Button size="compact-xs" variant="default" aria-label={`More for ${dump.file}`}>
+                More
               </Button>
             </Menu.Target>
             <Menu.Dropdown>
-              <Menu.Item disabled={!dump.local} onClick={() => setDeleting({ dump, where: 'local' })}>
-                From this PC
+              <Menu.Item onClick={() => setTesting(dump)}>Test restore…</Menu.Item>
+              <Menu.Divider />
+              <Menu.Item color="red" disabled={!dump.local} onClick={() => setDeleting({ dump, where: 'local' })}>
+                Delete from this PC…
               </Menu.Item>
-              <Menu.Item disabled={!dump.bucket} onClick={() => setDeleting({ dump, where: 'bucket' })}>
-                From S3
+              <Menu.Item color="red" disabled={!dump.bucket} onClick={() => setDeleting({ dump, where: 'bucket' })}>
+                Delete from S3…
               </Menu.Item>
             </Menu.Dropdown>
           </Menu>
@@ -169,6 +183,18 @@ export function DumpsPanel({ all, base, targets, shown, onRestore, onStarted, on
       <ErrorNote error={all.bucketError} />
       <ErrorNote error={upload.error ?? download.error} />
       <DataTable columns={columns} rows={rows} rowKey={(dump) => dump.file} empty={all.isLoading ? 'Loading…' : 'No dumps yet.'} />
+      <ConfirmDialog
+        opened={!!testing}
+        title="Test whether it can be restored"
+        confirmLabel="Start the test"
+        onClose={() => setTesting(undefined)}
+        onConfirm={() => testRestore.mutateAsync({ source: testing!.local ? 'local' : 's3', file: testing!.file })}
+      >
+        {testing?.file}
+        <br />
+        It is restored into a new MySQL container on this PC, which has no network and is removed afterwards. None of your databases is touched. Needs Docker; the first time, the image of that MySQL version is
+        downloaded.
+      </ConfirmDialog>
       <ConfirmDialog
         opened={!!deleting}
         title={deleting?.where === 'bucket' ? 'Delete from S3' : 'Delete from this PC'}

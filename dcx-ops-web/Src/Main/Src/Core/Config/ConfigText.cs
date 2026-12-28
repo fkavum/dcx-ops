@@ -121,8 +121,53 @@ public static class ConfigText
         return Encoding.UTF8.GetString(bytes);
     }
 
+    /// <summary>The same for a list of texts: "channels" of every "notify".</summary>
+    public static string ReplaceItems(string json, string property, string from, string to)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        List<Range> found = [];
+        var reader = NewReader(bytes);
+        string? name = null;
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.StartArray && string.Equals(name, property, StringComparison.OrdinalIgnoreCase))
+            {
+                int depth = reader.CurrentDepth;
+                while (reader.Read() && reader.CurrentDepth > depth)
+                {
+                    if (reader.TokenType == JsonTokenType.String && reader.CurrentDepth == depth + 1 && reader.GetString() == from)
+                    {
+                        found.Add((int)reader.TokenStartIndex..(int)reader.BytesConsumed);
+                    }
+
+                    reader.TrySkip();
+                }
+            }
+
+            name = reader.TokenType == JsonTokenType.PropertyName ? reader.GetString() : null;
+            if (name != null && IsUserNames(name))
+            {
+                reader.Skip();
+            }
+        }
+
+        foreach (Range range in Enumerable.Reverse(found))
+        {
+            bytes = Encoding.UTF8.GetBytes(Splice(bytes, range, JsonSerializer.Serialize(to, WriteOptions)));
+        }
+
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    /// <summary>Where the list of texts <paramref name="property"/> holds this one, as "hosts/prod/notify".</summary>
+    public static IReadOnlyList<string> FindItems(string json, string property, string value) => Find(json, property,
+        item => item.ValueKind == JsonValueKind.Array && item.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.String && entry.GetString() == value));
+
     /// <summary>Where <paramref name="property"/> has this value, as "projects/my-app/scripts/build".</summary>
-    public static IReadOnlyList<string> FindValues(string json, string property, string value)
+    public static IReadOnlyList<string> FindValues(string json, string property, string value) =>
+        Find(json, property, item => item.ValueKind == JsonValueKind.String && item.GetString() == value);
+
+    private static IReadOnlyList<string> Find(string json, string property, Func<JsonElement, bool> isIt)
     {
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         List<string> found = [];
@@ -135,7 +180,7 @@ public static class ConfigText
             {
                 foreach (JsonProperty item in element.EnumerateObject())
                 {
-                    if (string.Equals(item.Name, property, StringComparison.OrdinalIgnoreCase) && item.Value.ValueKind == JsonValueKind.String && item.Value.GetString() == value)
+                    if (string.Equals(item.Name, property, StringComparison.OrdinalIgnoreCase) && isIt(item.Value))
                     {
                         found.Add(path);
                     }

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Problem } from '../../api/client'
-import type { HostKind } from '../../api/types'
+import type { HostKind, NotifyConfig } from '../../api/types'
 
 // Twins of Features/Ssh/Contracts/SshSetup.cs; the fields are explained there.
 
@@ -98,6 +98,8 @@ export interface HostForm {
   key: string
   projectsRoot: string
   description: string
+  /** Null leaves it as it is stored. */
+  notify: NotifyConfig | null
 }
 
 const statusKey = ['ssh', 'status']

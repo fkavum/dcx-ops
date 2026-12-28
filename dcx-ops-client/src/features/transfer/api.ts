@@ -10,7 +10,7 @@ export interface ReviewItem {
 }
 
 /** Left out, or missing in a file that was edited; not what the other PC did not have. */
-export type ExportPart = 'sshKeys' | 's3'
+export type ExportPart = 'sshKeys' | 's3' | 'notifications'
 
 export interface ExportSummary {
   hosts: number
@@ -19,6 +19,8 @@ export interface ExportSummary {
   repos: number
   databases: number
   s3: boolean
+  /** Of notifications. */
+  channels: number
   keys: string[]
   knownHosts: number
   alias: string | null
@@ -31,6 +33,7 @@ export interface ExportSummary {
 export interface ExportOptions {
   withoutSshKeys: boolean
   withoutS3: boolean
+  withoutNotifications: boolean
 }
 
 export interface ImportRequest {
@@ -90,7 +93,8 @@ export interface ImportResult {
   backupDir: string | null
 }
 
-const queryOf = ({ withoutSshKeys, withoutS3 }: ExportOptions) => `?withoutSshKeys=${withoutSshKeys}&withoutS3=${withoutS3}`
+const queryOf = ({ withoutSshKeys, withoutS3, withoutNotifications }: ExportOptions) =>
+  `?withoutSshKeys=${withoutSshKeys}&withoutS3=${withoutS3}&withoutNotifications=${withoutNotifications}`
 
 export function useExportSummary(options: ExportOptions) {
   return useQuery({

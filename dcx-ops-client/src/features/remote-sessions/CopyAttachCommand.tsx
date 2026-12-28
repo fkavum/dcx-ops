@@ -6,7 +6,7 @@ export function CopyAttachCommand({ command }: { command: string }) {
     <CopyButton value={command}>
       {({ copied, copy }) => (
         <Tooltip label={command}>
-          <Button size="compact-xs" variant="default" onClick={copy}>
+          <Button size="compact-xs" variant="default" style={{ flexShrink: 0 }} onClick={copy}>
             {copied ? 'Copied' : 'Copy command to attach'}
           </Button>
         </Tooltip>

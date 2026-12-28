@@ -15,7 +15,8 @@ public sealed class ExportService(IConfigStore configStore, AppPaths paths, Alia
 
     /// <param name="withoutSshKeys">Neither private nor public keys. Which key a host uses, the trusted host keys and the alias stay.</param>
     /// <param name="withoutS3">Nothing of the "s3" section.</param>
-    public async Task<ExportFile> CreateAsync(bool withoutSshKeys = false, bool withoutS3 = false)
+    /// <param name="withoutNotifications">Nothing of the "notifications" section.</param>
+    public async Task<ExportFile> CreateAsync(bool withoutSshKeys = false, bool withoutS3 = false, bool withoutNotifications = false)
     {
         if (configStore.Current is { Status: EConfigStatus.Invalid } broken)
         {
@@ -50,6 +51,24 @@ public sealed class ExportService(IConfigStore configStore, AppPaths paths, Alia
             main.Remove("s3");
         }
 
+        if (withoutNotifications)
+        {
+            omitted.Add(ExportPart.Notifications);
+            traces.AddRange((config.Notifications?.Channels ?? []).SelectMany(channel => new[] { channel.BotToken, channel.WebhookUrl }).OfType<string>());
+            main.Remove("notifications");
+        }
+
+        List<string> empty = [];
+        if (!withoutS3 && main["s3"] == null)
+        {
+            empty.Add(ExportPart.S3);
+        }
+
+        if (!withoutNotifications && main["notifications"] == null)
+        {
+            empty.Add(ExportPart.Notifications);
+        }
+
         return new ExportFile
         {
             Format = ExportFile.FormatName,
@@ -59,7 +78,7 @@ public sealed class ExportService(IConfigStore configStore, AppPaths paths, Alia
             Source = new ExportSource(ExportFile.ThisOs, ExportFile.OsDescription, Environment.MachineName,
                 string.IsNullOrWhiteSpace(config.ProjectsRoot) ? ConfigPaths.LocalRoot(config) : config.ProjectsRoot.Trim()),
             Omitted = omitted.Count > 0 ? omitted : null,
-            Empty = !withoutS3 && main["s3"] == null ? [ExportPart.S3] : null,
+            Empty = empty.Count > 0 ? empty : null,
             Blanked = LeftOutParts.Blank(main, projects, traces),
             Config = main,
             Projects = projects,
@@ -105,7 +124,7 @@ public sealed class ExportService(IConfigStore configStore, AppPaths paths, Alia
             throw ApiException.Conflict($"{path} is already there");
         }
 
-        ExportFile file = await CreateAsync(request.WithoutSshKeys, request.WithoutS3);
+        ExportFile file = await CreateAsync(request.WithoutSshKeys, request.WithoutS3, request.WithoutNotifications);
         try
         {
             SshFiles.Write(path, file.ToJson());
@@ -138,8 +157,9 @@ public sealed class ExportService(IConfigStore configStore, AppPaths paths, Alia
         return new ExportSummary(
             config.Hosts.Count(host => host.Kind != EHostKind.Local), config.Projects.Count,
             config.General.Scripts.Count + config.Projects.Sum(project => project.Scripts.Count), config.AllRepos().Count(), config.MysqlTargets.Count,
-            !string.IsNullOrEmpty(config.S3?.Bucket), keys, HostKeys.ParseAll(file.Ssh.KnownHosts ?? "").Count,
-            file.Ssh.Alias?.Name, file.Source.ProjectsRoot, [..file.HasKeys ? Array.Empty<string>() : [ExportPart.SshKeys], ..file.HasS3 ? Array.Empty<string>() : [ExportPart.S3]], review);
+            !string.IsNullOrEmpty(config.S3?.Bucket), config.Notifications?.Channels.Count ?? 0, keys, HostKeys.ParseAll(file.Ssh.KnownHosts ?? "").Count,
+            file.Ssh.Alias?.Name, file.Source.ProjectsRoot,
+            new[] { file.HasKeys ? null : ExportPart.SshKeys, file.HasS3 ? null : ExportPart.S3, file.HasNotifications ? null : ExportPart.Notifications }.OfType<string>().ToList(), review);
     }
 
     /// <summary>With the same rules as when the config file is loaded.</summary>

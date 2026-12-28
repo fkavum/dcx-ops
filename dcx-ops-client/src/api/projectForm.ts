@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from './client'
+import type { NotifyConfig } from './types'
 import { sendProjectChange, useProjectChange, type ConfigPlace, type ProjectAnswer } from './projects'
 
 type Fields = Record<string, unknown>
@@ -9,7 +10,7 @@ const listKeys: Record<string, string> = { start: 'mode', modes: 'id', newModes:
 const keyOf = (list: string, entry: Fields) => listKeys[list] ?? (list === 'environments' && 'environment' in entry ? 'environment' : 'name')
 
 /** Defaults that are not "nothing". */
-const defaults: Fields = { deployed: true, readySeconds: 60 }
+const defaults: Fields = { deployed: true, readySeconds: 60, notifyEnd: 'off' }
 
 const isObject = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isEmpty = (value: unknown) =>
@@ -39,6 +40,9 @@ export function changedFields(before: object | null | undefined, after: object):
   }
   return result
 }
+
+/** "notify" as the API of a project wants it: channels that are chosen no more must be sent as null, or they stay. */
+export const toNotifyFields = (notify: NotifyConfig | null) => notify && { enabled: notify.enabled, channels: notify.channels ?? null }
 
 interface ProjectFormOptions<T> {
   project: string | null

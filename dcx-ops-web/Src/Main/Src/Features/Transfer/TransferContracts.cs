@@ -7,15 +7,16 @@ namespace Main.Features.Transfer;
 public sealed record ReviewItem(string Where, string Value, string Note);
 
 /// <summary>What an export holds.</summary>
+/// <param name="Channels">For notifications.</param>
 /// <param name="Alias">Its name; null when there is none.</param>
 /// <param name="Omitted">The <see cref="ExportPart"/>s it does not hold, left out or missing. Not what the other PC did not have.</param>
 /// <param name="Review">Absolute paths, and references that lead nowhere.</param>
 public sealed record ExportSummary(
-    int Hosts, int Projects, int Scripts, int Repos, int Databases, bool S3, IReadOnlyList<string> Keys, int KnownHosts, string? Alias, string ProjectsRoot,
+    int Hosts, int Projects, int Scripts, int Repos, int Databases, bool S3, int Channels, IReadOnlyList<string> Keys, int KnownHosts, string? Alias, string ProjectsRoot,
     IReadOnlyList<string> Omitted, IReadOnlyList<ReviewItem> Review);
 
 /// <param name="Overwrite">Without it, an existing file is an error (409).</param>
-public sealed record ExportRequest(string? Folder, string? FileName, bool Overwrite, bool WithoutSshKeys = false, bool WithoutS3 = false);
+public sealed record ExportRequest(string? Folder, string? FileName, bool Overwrite, bool WithoutSshKeys = false, bool WithoutS3 = false, bool WithoutNotifications = false);
 
 public sealed record ExportResult(string Path, ExportSummary Summary);
 

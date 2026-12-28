@@ -9,11 +9,11 @@ you use for it. Ports: 20700 (API and built client) and 20720 (Vite, development
 
 ```
 config/            example.config.json, example.project.json (documented schema); yours, git-ignored: local.config.json, projects/<id>.json, backups/
-.data/             jobs/<id>/{job.json,output.log}, dumps/<target>/; git-ignored
+.data/             jobs/<id>/{job.json,output.log}, dumps/<target>/, background/, status/, notifications/, log-alerts/, remote-runs/, backups/; git-ignored
 dcx-ops-web/       DcxOps.sln
   Src/Main/Src/Bootstrapper   host setup, automatic feature discovery
-  Src/Main/Src/Core           Common, Config, Processes, Streams: used by every feature
-  Src/Main/Src/Features       one folder per feature: Config, Jobs, Logs, Mysql, Projects, RemoteSessions, Repos, S3, Scripts, Services, Ssh, Status, SystemInfo, Tails, Transfer
+  Src/Main/Src/Core           Common, Config, Processes, Scheduling, Streams: used by every feature
+  Src/Main/Src/Features       one folder per feature: Background, Config, Jobs, Logs, Mysql, Notifications, Projects, RemoteSessions, Repos, S3, Scripts, Services, Ssh, Status, SystemInfo, Tails, Transfer
   Src/Main/wwwroot            the built client; git-ignored, made by the run scripts
   Src/Main.Tests
 dcx-ops-client/    src/app (shell, routes, section registry), src/api, src/components, src/features/<name>
@@ -29,7 +29,7 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd, ch
 | Backend tests | `cd dcx-ops-web && dotnet test` (needs bash); `DCX_OPS_TEST_DOCKER=1` adds the ones with a throwaway MySQL |
 | Client check | `cd dcx-ops-client && npm run build && npm run lint` |
 | Before a commit | `node dcx-ops-manager/tools/check-public.mjs`: nothing of yours in the files git would publish, see [below](#the-repo-is-public) |
-| Second instance | set `DCX_OPS_PORT`, `DCX_OPS_DATA`, and for `--dev` `DCX_OPS_CLIENT_PORT`; two instances cannot share a data folder |
+| Second instance | set `DCX_OPS_PORT`, `DCX_OPS_DATA`, and for `--dev` `DCX_OPS_CLIENT_PORT`; two instances cannot share a data folder. `DCX_OPS_BACKGROUND=off` when its config names real servers: otherwise it checks them |
 
 ## Add a feature
 
@@ -49,9 +49,10 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd, ch
 | [ssh.md](docs/ssh.md) | The app's own ssh, commands on hosts, `dcx` |
 | [adding-a-script.md](docs/adding-a-script.md) | From a shell script to a form with dropdowns, step by step |
 | [scripts.md](docs/scripts.md) | Scripts, their editor, arguments, remote runs in `screen` |
-| [logs-services.md](docs/logs-services.md) | Live logs, start and stop |
+| [logs-services.md](docs/logs-services.md) | Live logs, search in them, alerts on their lines; start and stop |
 | [mysql.md](docs/mysql.md) | Targets, the read-only viewer, dumps, restores, S3 |
 | [status.md](docs/status.md) | What is online: deployed endpoints, hosts, databases, S3, services |
+| [notifications.md](docs/notifications.md) | Background tasks and schedules, status events, Telegram and Discord |
 
 ## Config
 
@@ -63,10 +64,13 @@ The two example files document every field; the C# types are in `Core/Config/App
 | `projectsRoot` | the folder on this PC that holds the projects; the only path that differs between PCs |
 | `hosts` | name, kind (`local`, `remote`, `git`), sshAlias, address, port, user, key (name of an ssh key), projectsRoot (on that host) |
 | `projects` | the id of each, and `file` when its definition is in a repository |
-| a definition | rootPath, `environments` (host, kind, endpoints), `services` (container, ports and logs per environment, start, stop), `modes` and `stop` (ways to start and stop all), `scripts` (path, args, host or environment, runner), `databases` (names from mysqlTargets), `repos`, `sharedRepos` |
+| a definition | rootPath, `environments` (host, kind, endpoints), `services` (container, ports and logs per environment, start, stop), `modes` and `stop` (ways to start and stop all), `scripts` (path, args, host or environment, runner), `logAlerts`, `databases` (names from mysqlTargets), `repos`, `sharedRepos` |
 | `general` | rootPath, `scripts` and `repos` that belong to no single project |
-| `mysqlTargets` | name, mode (`direct`, `container`), host, container or address and port, database, user, password, environment, server (folder of its dumps), protected |
+| `mysqlTargets` | name, mode (`direct`, `container`), host, container or address and port, database, user, password, environment, server (folder of its dumps), protected, `backup` (its schedule, [mysql.md](docs/mysql.md#scheduled-backups)) |
 | `databaseViewer` | pageSize, maxRows, timeoutSeconds |
+| `notifications` | `channels`: name, type (`telegram`, `discord`), enabled, botToken and chatId, or webhookUrl; `status`: when something counts as down |
+| `statusChecks` | `schedule` of the checks in the background |
+| `jobHistory` | how much of the job history is kept: days, maxJobs, maxMegabytes ([contracts.md](docs/contracts.md#cleanup)) |
 | `s3` | endpoint, region, bucket, accessKey, secretKey, prefix, forcePathStyle |
 | `ssh` | dir (default `~/.dcx-ops/ssh`), defaultKey |
 | `tools` | optional paths of programs the app does not find by itself |
@@ -75,7 +79,7 @@ The two example files document every field; the C# types are in `Core/Config/App
 host: that host's `projectsRoot`, then the path. `{projectsRoot}` inside a script argument or `env` value becomes the root as well.
 Absolute paths and `~/…` are taken as they are, for what lies outside the projects folder. `ConfigPaths` resolves all of it.
 
-**Edited in two ways.** By hand, or on the page: projects root and S3 on General / Settings, hosts and keys on General / Hosts / SSH,
+**Edited in two ways.** By hand, or on the page: projects root, S3 and notification channels on General / Settings, hosts and keys on General / Hosts / SSH,
 MySQL targets on the Databases pages. Projects on General / Projects and on the pages of each project ([adding-a-project.md](docs/adding-a-project.md)).
 The app replaces only the section it changes (comments elsewhere stay), writes all files of a change or none, and first copies the old ones to
 `config/backups/` (the newest 20 of each stay). A file of the version that had everything in one is converted when it is first read.
@@ -103,4 +107,6 @@ No names, hosts, addresses, folders, buckets or keys of anybody in committed fil
 - A GET never changes anything: the protection against other web pages (`LocalOnlyMiddleware`) relies on it.
 - Passwords go to programs through `ProcessSpec.Env` or `StdinText`, never through arguments, titles or meta: those are
   shown and stored.
+- What runs by itself is a background task ([notifications.md](docs/notifications.md)), never a timer of its own. Messages go out through `INotifier` only.
 - Jobs end with the app. Work that must survive it runs in a `screen` session on the host.
+- Whatever is written again and again has a limit: jobs are cleaned up daily, for the other files see [contracts.md](docs/contracts.md#cleanup).

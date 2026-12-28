@@ -1,9 +1,12 @@
 import { ActionIcon, Loader, Tooltip } from '@mantine/core'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode, type Ref } from 'react'
 import { api } from '../../api/client'
 import type { TailInfo } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
-import { TerminalPane } from '../../components/TerminalPane'
+import type { LogPart } from '../../components/terminal/LogView'
+import type { SearchState } from '../../components/terminal/PaneView'
+import type { SearchQuery } from '../../components/terminal/pattern'
+import { TerminalPane, type PaneHandle } from '../../components/TerminalPane'
 import type { LogRef } from './selection'
 
 interface LogPaneProps {
@@ -14,11 +17,19 @@ interface LogPaneProps {
   tag?: ReactNode
   /** Where the log is. */
   hint: string
+  /** docker puts the time in front of each line. */
+  stamped: boolean
+  /** A line to go to. */
+  openAt?: string
+  sharedQuery?: SearchQuery
+  onSearch?: (state: SearchState) => void
+  handle?: Ref<PaneHandle>
+  onCreateAlert: (query: SearchQuery) => void
   onClose: () => void
 }
 
 /** Opens the log on the backend for as long as the pane is on screen. */
-export function LogPane({ source: { project, service, environment, source }, lines, title, tag, hint, onClose }: LogPaneProps) {
+export function LogPane({ source: { project, service, environment, source }, lines, title, tag, hint, stamped, openAt, sharedQuery, onSearch, handle, onCreateAlert, onClose }: LogPaneProps) {
   const [tail, setTail] = useState<TailInfo>()
   const [error, setError] = useState<Error>()
   const [round, setRound] = useState(0)
@@ -58,7 +69,17 @@ export function LogPane({ source: { project, service, environment, source }, lin
   )
 
   if (tail && !error) {
-    return <TerminalPane streamId={tail.id} title={label} actions={actions} />
+    return (
+      <TerminalPane
+        streamId={tail.id}
+        title={label}
+        actions={actions}
+        log={{ stamped, openAt, onCreateAlert, loadOlder: (before, count) => api.post<LogPart>('/logs/older', { project, service, environment, source, before, lines: count }) }}
+        sharedQuery={sharedQuery}
+        onSearch={onSearch}
+        handle={handle}
+      />
+    )
   }
   return (
     <section className="terminal-pane">

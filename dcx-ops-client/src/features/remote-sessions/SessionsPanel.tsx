@@ -1,4 +1,4 @@
-import { Anchor, Button, Text } from '@mantine/core'
+import { Anchor, Button, Group, Text } from '@mantine/core'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { isFinished, type AppConfig } from '../../api/types'
@@ -9,6 +9,7 @@ import { formatBytes, formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
 import { StateBadge } from '../../components/StateBadge'
 import { CopyAttachCommand } from './CopyAttachCommand'
+import { RunNotifyBell } from './RunNotify'
 import { StopSessionDialog } from './StopSessionDialog'
 import { hostLabel, runPath, useRefreshSessions, useRemoveSessions, useSessions, type RemoteSession } from './api'
 
@@ -60,19 +61,22 @@ export function SessionsPanel({ config, host, filter }: SessionsPanelProps) {
       key: 'actions',
       width: 110,
       align: 'right',
-      render: ({ name, state }) =>
-        !isFinished(state) && (
-          <Button
-            size="compact-xs"
-            variant="light"
-            color="red"
-            onClick={(event) => {
-              event.stopPropagation()
-              setStopping(name)
-            }}
-          >
-            Stop
-          </Button>
+      render: (run) =>
+        !isFinished(run.state) && (
+          <Group gap={6} justify="flex-end" wrap="nowrap">
+            <RunNotifyBell host={host} run={run} />
+            <Button
+              size="compact-xs"
+              variant="light"
+              color="red"
+              onClick={(event) => {
+                event.stopPropagation()
+                setStopping(run.name)
+              }}
+            >
+              Stop
+            </Button>
+          </Group>
         ),
     },
   ]

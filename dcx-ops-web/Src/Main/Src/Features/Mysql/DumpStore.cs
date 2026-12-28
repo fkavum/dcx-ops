@@ -11,6 +11,8 @@ public sealed class DumpStore(AppPaths paths)
 {
     private const string DetailsExtension = ".json";
 
+    private readonly HashSet<string> _given = [];
+
     public string Root { get; } = Path.Combine(paths.DataDir, "dumps");
 
     public IReadOnlyList<LocalDump> List()
@@ -43,14 +45,22 @@ public sealed class DumpStore(AppPaths paths)
 
     public static string DetailsNameOf(string file) => file + DetailsExtension;
 
-    /// <summary>A name that is not taken yet, also when two dumps start in the same second.</summary>
-    public string NewName(string server, string database, string environment)
+    /// <summary>
+    /// A name that is not taken yet, also when two dumps start in the same second. Those given out before count too: such a file may be in the bucket only,
+    /// and would be overwritten there.
+    /// </summary>
+    public string NewName(string server, string database, string environment, DateTime time)
     {
-        string name = MysqlNames.DumpName(server, database, environment, DateTime.UtcNow);
+        string name = MysqlNames.DumpName(server, database, environment, time);
         string stem = name[..^".sql.gz".Length];
-        for (int i = 2; File.Exists(PathOf(name)); i++)
+        lock (_given)
         {
-            name = $"{stem}_{i}.sql.gz";
+            for (int i = 2; File.Exists(PathOf(name)) || _given.Contains(name); i++)
+            {
+                name = $"{stem}_{i}.sql.gz";
+            }
+
+            _given.Add(name);
         }
 
         return name;
@@ -58,6 +68,19 @@ public sealed class DumpStore(AppPaths paths)
 
     public void SaveDetails(string file, DumpDetails details) =>
         File.WriteAllText(DetailsPathOf(file), JsonSerializer.Serialize(details, AppJson.Indented));
+
+    /// <summary>Null when it is something else.</summary>
+    public static DumpDetails? ParseDetails(string text)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<DumpDetails>(text, AppJson.Options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public void Delete(string file)
     {
@@ -72,9 +95,9 @@ public sealed class DumpStore(AppPaths paths)
         try
         {
             string path = info.FullName + DetailsExtension;
-            details = File.Exists(path) ? JsonSerializer.Deserialize<DumpDetails>(File.ReadAllText(path), AppJson.Options) : null;
+            details = File.Exists(path) ? ParseDetails(File.ReadAllText(path)) : null;
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // The dump is what counts.
         }

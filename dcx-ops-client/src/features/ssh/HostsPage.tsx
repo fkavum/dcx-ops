@@ -10,6 +10,7 @@ import { ErrorNote } from '../../components/ErrorNote'
 import { Page } from '../../components/Page'
 import { Panel } from '../../components/Panel'
 import { useAutoCheck, useCheckHost, useStatus } from '../status/api'
+import { NotifyBell } from '../status/NotifyBell'
 import { StatusReason } from '../status/StatusReason'
 import { AliasPanel } from './AliasPanel'
 import { DcxPanel } from './DcxPanel'
@@ -125,10 +126,11 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
     },
     {
       key: 'edit',
-      width: 130,
+      width: 165,
       align: 'right',
       render: (host) => (
         <Group gap={6} justify="flex-end" wrap="nowrap">
+          <NotifyBell id={`host/${host.name}`} title={host.name} />
           <Button size="compact-xs" variant="default" onClick={() => setEditing({ host: hosts.find(({ name }) => name === host.name) })}>
             Edit…
           </Button>

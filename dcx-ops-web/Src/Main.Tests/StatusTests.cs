@@ -414,7 +414,7 @@ public sealed class StatusTests : IDisposable
     [InlineData(EServiceState.Running, EServiceOrigin.Outside, null, true, null, EStatusState.Online)]
     [InlineData(EServiceState.Starting, null, null, false, null, EStatusState.Degraded)]
     [InlineData(EServiceState.Stopped, null, "Exited (0) 2 hours ago", false, null, EStatusState.Offline)]
-    [InlineData(EServiceState.Stopped, null, null, false, "Docker does not answer.", EStatusState.Unknown)]
+    [InlineData(EServiceState.Stopped, null, null, false, "Docker does not answer.", EStatusState.Offline)]
     public void Service_IsClassified(EServiceState state, EServiceOrigin? origin, string? detail, bool listening, string? dockerError, EStatusState expected)
     {
         var service = new ServiceStatus("web", state, origin) { Container = "web-1", Detail = detail, Ports = [new PortStatus(80, listening)] };
@@ -485,7 +485,8 @@ public sealed class StatusTests : IDisposable
             _app.Config,
             hosts,
             new MysqlProbe(_app.Config, hosts, commands, inspector, new MysqlSessions(_app.Config, ssh, _app.Runner), _app.Runner),
-            new LocalProbe(_app.Config, _app.Tools, KnownTools.All, _app.Runner, _app.NewServiceManager()));
+            new LocalProbe(_app.Config, _app.Tools, KnownTools.All, _app.Runner, _app.NewServiceManager()),
+            inspector);
     }
 
     private static StatusCheck Check(string id, Func<Task<StatusResult>> run) => StatusCheck.For(new StatusItem(id, EStatusGroup.Endpoint, id, id), _ => run());

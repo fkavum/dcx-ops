@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useAutoCheck, useCheck, useCheckInterval, useStatus, type StatusEntry } from '../status/api'
+import { useAutoCheck, useCheck, useRounds, useStatus, type StatusEntry } from '../status/api'
 
 // The state of a target is what the Status feature found; nothing here asks a server.
 
@@ -22,20 +22,21 @@ export function isBlocked(entry: StatusEntry | undefined, use: TargetUse) {
   return !!problem && problem !== 'database' && !(problem === 'program' && use === 'browse')
 }
 
-/** Checks what is older than the interval, and what did not work again at once: people come back here after they have solved it. */
+/** Checks what is new, and what did not work again at once: people come back here after they have solved it. */
 export function useTargetChecks(targets: string[]) {
   const ids = targets.map(statusIdOf)
   useAutoCheck({ ids })
   const { mutate } = useCheck()
-  const [minutes] = useCheckInterval()
+  const rounds = useRounds().data
+  const isOn = rounds && !rounds.paused && !rounds.isOff
   const failed = (useStatus().data ?? []).filter((entry) => ids.includes(entry.item.id) && entry.result?.problem).map(({ item }) => item.id)
   const isDone = useRef(false)
   const isLoaded = useStatus().isSuccess && ids.length > 0
   useEffect(() => {
-    if (!isLoaded || isDone.current) return
+    if (!isLoaded || !isOn || isDone.current) return
     isDone.current = true
-    if (failed.length > 0 && minutes !== '0') mutate({ ids: failed, maxAgeSeconds: 15 })
-  }, [isLoaded, failed, minutes, mutate])
+    if (failed.length > 0) mutate({ ids: failed, maxAgeSeconds: 15 })
+  }, [isLoaded, failed, isOn, mutate])
 }
 
 /** Whether to connect to a target. "Try anyway" counts for this target only. */

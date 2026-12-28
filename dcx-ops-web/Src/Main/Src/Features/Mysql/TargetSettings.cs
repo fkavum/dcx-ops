@@ -52,6 +52,13 @@ public sealed class TargetSettings(IConfigStore configStore, MysqlInspector insp
             bool isDirect = target.Mode == EMysqlMode.Direct;
             ConfigText.Merge(stored, new Entry(target.Name, target.Environment, target.Server, target.Mode, target.Host, target.Container, isDirect ? target.Address : null, isDirect ? target.Port : null,
                 target.Database, target.User, target.Password, target.Protected));
+            if (original != null && original != target.Name && stored["backup"] is JsonObject backup)
+            {
+                // The backups made so far say the old name.
+                JsonArray names = backup["formerNames"] as JsonArray ?? [];
+                backup["formerNames"] = new JsonArray(names.Select(item => item!.GetValue<string>()).Append(original).Where(item => item != target.Name).Distinct().Select(item => (JsonNode)item).ToArray());
+            }
+
             files.Main = ConfigText.SetSection(files.Main, Section, targets);
             SetProjects(files, original, target.Name, (form.Projects ?? []).ToHashSet());
         });

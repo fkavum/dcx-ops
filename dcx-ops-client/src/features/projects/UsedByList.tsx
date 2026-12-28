@@ -37,6 +37,8 @@ function describe(project: string | null, user: string, removing?: string): { la
       ]
     case 'scripts':
       return [{ label: `Script ${name}`, to: `${base}/scripts/${encodeURIComponent(name)}` }]
+    case 'logAlerts':
+      return [{ label: `Log alert ${name}`, to: `${base}/logs/alerts?${new URLSearchParams({ edit: name })}` }]
     case 'databases':
       return [{ label: `Database ${name}`, to: `${base}/databases?${new URLSearchParams({ edit: name })}` }]
     case 'modes':

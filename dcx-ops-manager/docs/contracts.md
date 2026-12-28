@@ -41,6 +41,8 @@ public sealed class ScriptsController(ScriptService scripts) : ControllerBase
   (`Main.Core.Common`). The client gets that status and `{"error": "…"}`, plus `problem` when `ApiException.Problem` is set (see [status.md](status.md)), and `fields` and
   `usedBy` for a refused change (see [project-model.md](project-model.md#errors)). Any other exception is a 500 with its message.
 - JSON is camelCase, enums are camelCase strings. To write files in the same format use `AppJson.Options` / `.Indented`.
+- Small state in the data folder: `DataFile.Read<T>(path)` and `.Write(path, value)`: whole file at once, private, one that is damaged is put aside.
+- Time: inject `TimeProvider`, so that tests can set it.
 - Paths: inject `AppPaths`. `DataDir` is `.data` (use a sub folder of your own); `AppPaths.Expand(path, basePath)`
   resolves `~` and relative paths. For a path **from the config** use `ConfigPaths`, see section 2.
 - NuGet packages go to `Main.csproj`, the one shared file you may have to touch.
@@ -76,12 +78,12 @@ Inject `IConfigStore` and read `Config` on every request; a file is read again w
 secrets: never return a config object from a controller. `GET /api/config` is the masked version for the client.
 
 `Update` and `Edit` begin with what is on disk, one change at a time. The result is validated, all changed files are written or none, the old ones are kept in `backups/`, and it is in use at once.
-Change a text with `ConfigText` (`GetSection`, `SetSection`, `RemoveSection`, `Merge`, `ReplaceValues`, `FindValues`), which leaves the rest of the file as the user wrote it; never
+Change a text with `ConfigText` (`GetSection`, `SetSection`, `RemoveSection`, `Merge`, `ReplaceValues`, `FindValues`; `ReplaceItems`, `FindItems` for lists of texts), which leaves the rest of the file as the user wrote it; never
 serialize a whole config object. A secret that comes back from a form goes through `SecretMask.Restore(sent, stored)`: null or the
 mask means "not changed". Examples: `S3Settings`, `SshHostSettings`, `TargetSettings`. Inside a project use `ProjectEditor` (`Features/Projects`), which does all of that and
 follows new names; `DraftScript` and `DraftProject` give it with unsaved fields.
 
-`AppConfig`: `ProjectsRoot`, `Hosts`, `Projects`, `General` (cross-project scripts), `MysqlTargets`, `DatabaseViewer`, `S3` (null when absent), `Ssh`, `Tools`, plus
+`AppConfig`: `ProjectsRoot`, `Hosts`, `Projects`, `General` (cross-project scripts), `MysqlTargets`, `DatabaseViewer`, `S3` and `Notifications` (null when absent), `StatusChecks`, `Ssh`, `Tools`, plus
 
 ```csharp
 HostConfig? FindHost(string? name);
@@ -99,6 +101,7 @@ Things that are easy to get wrong:
   `.ExpandToken(text)` for `{projectsRoot}` in arguments. Never combine `RootPath` yourself: it is relative.
 - **Where something runs** is `HostOf`, not `script.Host`. An environment's name means nothing; its `Kind` does.
 - S3 is shared: a feature uses `S3Storage` only with names in a folder of its own (dumps: `mysql/`, `MysqlNames.CheckInFolder`).
+- What removes dumps by itself goes through `BackupOwner.Owns` and `Retention.FindOld` (`Features/Mysql/Backups`): a folder also holds the dumps of others.
 - The environment of a MySQL target is `MysqlInspector.EnvironmentOf`, not its field alone: the name of an environment of the projects that list it.
 - To read from a database inside a request use `MysqlSessions.ReadAsync` (`Features/Mysql/Viewer`): a read-only session with limits. Statements of
   the user go through `SqlGuard.Check` first. See [mysql.md](mysql.md).
@@ -166,7 +169,7 @@ Direct use, for short questions only (`docker ps`, `ssh host screen -ls`); every
 ```csharp
 public interface IProcessRunner
 {
-    Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter output, CancellationToken cancellationToken);
+    Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter output, CancellationToken cancellationToken);   // also with the error output by itself
     Task<CapturedResult> CaptureAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default);
     IOpenProgram Open(ProcessSpec spec);   // Input, Output, ErrorText, WaitAsync; you talk to it, and you dispose it
 }
@@ -246,10 +249,33 @@ public sealed record JobQuery(string? Project = null, string? Kind = null, bool?
 - When the app stops, running jobs are stopped and become `Interrupted`. After a crash they become `Interrupted` at the next
   start; their processes may still be running, nothing looks for them.
 - `CommandLine`, `Title`, `Meta` and the output are stored as they are: no secrets.
-- Nothing deletes old jobs; delete folders under `.data/jobs` by hand while the app is stopped.
+- Old jobs are removed, see below: a job is no place to keep something, and a job id that is stored somewhere may lead nowhere later.
 
 HTTP: `GET /api/jobs?project=&kind=&active=&limit=`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`,
 `GET /api/jobs/{id}/output` (download). There is no HTTP start: your feature's own endpoint returns the `JobInfo`.
+
+### Cleanup
+
+`JobCleanup`, daily at 04:40 (background task `job-cleanup`), or "Clean up now" on General / Settings. Limits: `jobHistory` in the main config, `days` [30] since the end, `maxJobs` [2000], `maxMegabytes` [1024].
+Over any of them the oldest go. **Never**: a job that runs or waits; one that ended less than a day ago; the last of each kind; the last, and the last good one, of each database that is backed up on a schedule
+(`scheduled`, `target` and `database` in its meta). What runs does not count either. When what has to stay is already more than `maxMegabytes`, only the others are measured against it: one huge output of
+today does not push out everything else. While the config cannot be read nothing is removed.
+HTTP: `GET` and `PUT /api/jobs/history`, `POST /api/jobs/history/preview` (limits that are not saved), `/clean`.
+
+**Other files in the data folder that grow**, and what bounds them:
+
+| | |
+|---|---|
+| `notifications/sent.json` | 500 messages or about 1 MB |
+| `notifications/status.json`, `status/states.json` | an entry for each item; 30 days after its last check it goes |
+| `log-alerts/matches.json` | 200 for each rule; rules that are gone go 90 days after their last match |
+| `backups/state.json` | the last and the last good run of each target; 90 days after its schedule is gone |
+| `background/tasks.json` | the last run of each task; 90 days after the task is gone |
+| `remote-runs/notify.json` | runs that still go on |
+| `shell-backup/` | one copy of each shell file, never a second |
+| `dumps/` | rules of their own, [mysql.md](mysql.md#scheduled-backups) |
+
+A new file with entries needs a limit, too. The output of one job has none while it runs.
 
 ## 5. Tails
 
@@ -307,7 +333,7 @@ A feature with several sections exports an array: `[ {…}, {…} ] satisfies Se
 
 | Scope | Ids in use, with their order | Component props | URL |
 |---|---|---|---|
-| general | `projects` 3, `status` 5, `hosts` 10, `logs` 15, `databases` 20, `scripts` 25, `remote-runs` 28, `jobs` 30, `settings` 40 | `GeneralSectionProps` `{ config }` | `/general/<id>` |
+| general | `projects` 3, `status` 5, `hosts` 10, `logs` 15, `databases` 20, `scripts` 25, `remote-runs` 28, `jobs` 30, `background` 32, `notifications` 34, `settings` 40 | `GeneralSectionProps` `{ config }` | `/general/<id>` |
 | project | `status` 5, `services` 10, `logs` 20, `scripts` 30, `databases` 40, `environments` 45, `settings` 50 | `ProjectSectionProps` `{ config, project }` | `/projects/<projectId>/<id>` |
 
 The page is the default export of its file and starts with `<Page title="…">`. It may have its own `<Routes>` below its URL
@@ -338,13 +364,15 @@ On top of that:
 | `components/DataTable` | `columns, rows, rowKey, onRowClick, empty` | Tables. `Column<T>`: `key, title, render, width, align` |
 | `components/ConfirmDialog` | `opened, title, children, confirmLabel, danger, requireText, onConfirm, onClose` | `requireText`: must be typed first. `onConfirm` may return a promise; an error keeps the dialog open and is shown |
 | `components/SecretInput` | as `TextInput` | A masked line that no browser or password manager should keep. In the browser keep such a value in component state only: not in a query key, a mutation or the URL |
-| `components/TerminalPane` | `streamId, title, height, actions, onEnd, footer, onQuestion` | Live output of a job or tail, with find, pause, clear, reconnect. Its ⛶ button (or a double-click on the title) fills the window, Esc leaves. Fills its parent unless `height` is set. `footer`: below the output, also in the full window. `onQuestion(line)`: it seems to wait for an answer; null when not |
+| `components/TerminalPane` | `streamId, title, height, actions, onEnd, footer, onQuestion` | Live output of a job or tail, with search, pause, clear, reconnect. `log`: it is a log, so it can filter and load older lines ([logs-services.md](logs-services.md#search-and-filter)). Its ⛶ button (or a double-click on the title) fills the window, Esc leaves. Fills its parent unless `height` is set. `footer`: below the output, also in the full window. `onQuestion(line)`: it seems to wait for an answer; null when not |
 | `components/PaneGrid` | `children` | Terminal panes side by side, inside `<Page fill>` |
 | `components/StateBadge` | `state, exitCode` | State of a job or tail |
 | `components/ErrorNote` | `error` | A failed query or mutation; nothing when there is none |
 | `features/status/StatusReason` | `message, problem, item, databases, color, size, children` | Why something does not work: message, link to the next step, explanation behind a click |
 | `components/EmptyState` | `title, children` | Nothing to show yet |
-| `components/format` | `formatTime, formatDuration, formatBytes` | |
+| `components/ScheduleEditor`, `NotifyToggle` | `value, onChange, label, …` | A schedule, and "notify" with its channels, see [notifications.md](notifications.md#client-pieces) |
+| `features/notifications/SentLogTable`, `MuteControl` | | The same |
+| `components/format` | `formatTime, formatDuration, formatBytes, formatSoon, formatUntil` | |
 | `features/jobs/JobView` | `jobId` | One job with command, cancel and terminal, to embed after a start. Put it in `<Page fill>` |
 | `features/jobs/JobsTable` | `jobs, projects, empty` | Job list with cancel; feed it `useJobs({ project, kind })` |
 | `features/jobs/CancelJobButton` | `job, compact` | Cancel; asks first for kinds where that does damage (a restore, a service from source). Add yours there |
@@ -352,10 +380,19 @@ On top of that:
 After starting a job: `navigate('/general/jobs/' + job.id)`, or show `<JobView jobId={job.id} />` in place, and call
 `useRefreshJobs()`'s function.
 
-## 9. Tests
+## 9. Background tasks, status events, notifications
+
+Signatures, JSON shapes and rules: [notifications.md](notifications.md). In short:
+
+- **Something on a schedule**: `services.AddSingleton<IBackgroundTaskSource, MyTasks>()`; `GetTasks()` makes `BackgroundTask(id, title, schedule, run)` from the config. No timers and no `BackgroundService` loops of your own. The one exception follows logs without a pause (`LogWatcher`).
+- **When something goes down or comes back**: `IStatusMonitor.OnChange`, `OnCheck`, `OnSettled`, `GetStates`.
+- **Tell the user**: `INotifier.Notify(setting, event)` with the `NotifyConfig` of the item. It returns at once, never throws, masks secrets, respects mutes.
+- **Config**: a schedule is a `ScheduleConfig`, "tell me" is a `NotifyConfig` called `notify`, next to the item it is about.
+
+## 10. Tests
 
 `dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)` (a project inside it is converted into a file), `WriteProject(id, json)`, `Config`, `Store`, `NewEditor()`, `NewServiceManager()`, `Tools`, `Runner`,
-`Jobs`, `NewJobService()` (as after a restart), `FakeSshDir()` (for `ssh.dir`, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
+`Jobs`, `NewJobService()` (as after a restart), `Settings` (background tasks are off in it), `FakeSshDir()` (for `ssh.dir`, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
 through HTTP and the WebSocket. Put a feature's tests in its own file.
 
 `DCX_OPS_TEST_DOCKER=1 dotnet test` also runs the viewer's tests against a real MySQL (`[DockerFact]`). They start a container of their own from `mysql:8.0` and

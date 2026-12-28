@@ -66,6 +66,10 @@ public sealed record ExportFile
     [JsonIgnore]
     public bool HasS3 => Config["s3"] != null || Empty?.Contains(ExportPart.S3) == true;
 
+    /// <summary>False: the file says nothing about notification channels, so the ones of this PC stay.</summary>
+    [JsonIgnore]
+    public bool HasNotifications => Config["notifications"] != null || Empty?.Contains(ExportPart.Notifications) == true;
+
     public static EOs ThisOs => OperatingSystem.IsWindows() ? EOs.Windows : OperatingSystem.IsMacOS() ? EOs.MacOs : EOs.Linux;
     public static string ThisAppVersion => typeof(ExportFile).Assembly.GetName().Version?.ToString(3) ?? "";
     public static string OsDescription => RuntimeInformation.OSDescription;
@@ -227,6 +231,7 @@ public static class ExportPart
 {
     public const string SshKeys = "sshKeys";
     public const string S3 = "s3";
+    public const string Notifications = "notifications";
 }
 
 /// <summary>For information: nothing of it is used as a path on the other PC, except to suggest one.</summary>

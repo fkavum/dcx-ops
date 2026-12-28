@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
 using Main.Features.Services;
@@ -52,8 +53,9 @@ public sealed class LocalProbe(IConfigStore configStore, IToolResolver tools, IE
         List<int> closed = service.Ports.Where(port => !port.Listening).Select(port => port.Port).ToList();
         return service.State switch
         {
-            EServiceState.Starting => new StatusResult(EStatusState.Degraded, $"Starting. {service.Detail}".Trim()),
-            EServiceState.Stopped when service.Container != null && dockerError != null => new StatusResult(EStatusState.Unknown, dockerError),
+            // With a detail it is Docker that starts it again and again.
+            EServiceState.Starting => new StatusResult(EStatusState.Degraded, $"Starting. {service.Detail}".Trim()) { IsStarting = service.Detail == null },
+            EServiceState.Stopped when service.Container != null && dockerError != null => new StatusResult(EStatusState.Offline, $"Its container cannot run: {dockerError}") { Problem = EProblem.Docker },
             EServiceState.Stopped when service.Container == null && service.Ports.Count == 0 =>
                 new StatusResult(EStatusState.NotConfigured, "Not started here. It has neither a container nor a port, so one started elsewhere cannot be seen."),
             EServiceState.Stopped => new StatusResult(EStatusState.Offline, service.Detail == null ? "Stopped." : $"Stopped ({service.Detail})."),

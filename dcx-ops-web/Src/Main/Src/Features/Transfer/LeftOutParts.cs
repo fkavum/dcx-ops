@@ -4,7 +4,7 @@ using Main.Core.Config;
 namespace Main.Features.Transfer;
 
 /// <summary>
-/// Copies of what is left out of an export: an S3 key may also be in a script's environment, for a script that uploads. Such a value
+/// Copies of what is left out of an export: an S3 key, or the token of a bot, may also be in a script's environment. Such a value
 /// becomes the placeholder, which the other PC reports until it is filled in.
 /// </summary>
 public static class LeftOutParts

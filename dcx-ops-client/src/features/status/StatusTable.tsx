@@ -2,6 +2,7 @@ import { ActionIcon, Group, Text } from '@mantine/core'
 import { DataTable, type Column } from '../../components/DataTable'
 import { formatTime } from '../../components/format'
 import { stateOf, useCheck, type StatusEntry } from './api'
+import { NotifyBell } from './NotifyBell'
 import { formatAge, stateColors, stateLabels } from './states'
 import { StatusDot } from './StatusDot'
 import { StatusReason } from './StatusReason'
@@ -11,9 +12,15 @@ interface StatusTableProps {
   entries: StatusEntry[]
   /** Name shown in front of the title, e.g. the project. */
   prefix?: (entry: StatusEntry) => string | undefined
+  inPopover?: boolean
+  /** Id of the item that a link leads to. */
+  marked?: string
 }
 
-export function StatusTable({ entries, prefix }: StatusTableProps) {
+/** Outside of the component: one that is new on every render would scroll on every render. */
+const scrollIntoView = (element: HTMLElement | null) => element?.scrollIntoView({ block: 'center' })
+
+export function StatusTable({ entries, prefix, inPopover, marked }: StatusTableProps) {
   const now = useNow()
   const check = useCheck()
   const columns: Column<StatusEntry>[] = [
@@ -35,14 +42,14 @@ export function StatusTable({ entries, prefix }: StatusTableProps) {
       title: 'What',
       width: '30%',
       render: (entry) => (
-        <>
+        <div className={entry.item.id === marked ? 'status-marked' : undefined} ref={entry.item.id === marked ? scrollIntoView : undefined}>
           <Text fz="sm" fw={500}>
             {[prefix?.(entry), entry.item.title].filter(Boolean).join(' · ')}
           </Text>
           <Text c="dimmed" fz="xs" style={{ overflowWrap: 'anywhere' }}>
             {entry.item.target}
           </Text>
-        </>
+        </div>
       ),
     },
     {
@@ -69,6 +76,11 @@ export function StatusTable({ entries, prefix }: StatusTableProps) {
             {formatAge(result.checkedAt, now)}
           </Text>
         ),
+    },
+    {
+      key: 'notify',
+      width: 40,
+      render: (entry) => <NotifyBell id={entry.item.id} title={[prefix?.(entry), entry.item.title].filter(Boolean).join(' · ')} projects={entry.item.projects} simple={inPopover} />,
     },
     {
       key: 'again',

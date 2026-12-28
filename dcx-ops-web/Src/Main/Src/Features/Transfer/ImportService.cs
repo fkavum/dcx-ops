@@ -30,6 +30,9 @@ public sealed class ImportService(
     private sealed record Plan(
         string Fingerprint, ExportFile File, string ProjectsRoot, string SshDir, JsonObject Config, IReadOnlyList<ReviewItem> Review, IReadOnlyList<string> Problems)
     {
+        /// <summary>Targets whose backup schedule is on in the file, and off here.</summary>
+        public IReadOnlyList<string> BackupsSwitchedOff { get; init; } = [];
+
         /// <summary>Main file and definitions, each where it belongs. A repository that is not here yet must stay away, so its definition is a copy in the config folder until then.</summary>
         public void Write(ConfigDocuments files)
         {
@@ -202,6 +205,11 @@ public sealed class ImportService(
             await RunAsync("S3 storage", () => Task.FromResult((EStepState.Skipped, S3Effect(configStore.Config))));
         }
 
+        if (!file.HasNotifications)
+        {
+            await RunAsync("Notifications", () => Task.FromResult((EStepState.Skipped, NotificationsEffect(configStore.Config))));
+        }
+
         await RunAsync("SSH keys", async () =>
         {
             if (!file.HasKeys)
@@ -271,7 +279,7 @@ public sealed class ImportService(
                 $"{after.Name} in {string.Join(", ", after.Shells.Where(shell => shells.Contains(shell.Id)).Select(shell => shell.Title))}; works in new terminals");
         });
 
-        return new ImportResult(ok, steps, await FindTodoAsync(ok, file), plan.Review, backupDir);
+        return new ImportResult(ok, steps, await FindTodoAsync(ok, file, plan.BackupsSwitchedOff), plan.Review, backupDir);
 
         async Task RunAsync(string title, Func<Task<(EStepState State, string Detail)>> step)
         {
@@ -323,6 +331,7 @@ public sealed class ImportService(
         file = file with { Projects = PreferRepositories(file, root, review) };
         JsonObject config = ConfigPortability.Adapt(
             KeepOwnParts(ExportFile.Assemble(file.Config, file.Projects), file, own, sshDir, root), root, sshDir, DefaultSshDir, own?["tools"] as JsonObject, OperatingSystem.IsWindows(), path => File.Exists(AppPaths.Expand(path, root)), review);
+        IReadOnlyList<string> backupsSwitchedOff = SwitchOffBackups(config, own);
         try
         {
             AppConfig adapted = ExportService.ToConfig(config);
@@ -365,7 +374,7 @@ public sealed class ImportService(
             }
         }
 
-        return new Plan(ExportFile.FingerprintOf(text), file, root, sshDir, config, review, problems);
+        return new Plan(ExportFile.FingerprintOf(text), file, root, sshDir, config, review, problems) { BackupsSwitchedOff = backupsSwitchedOff };
 
         static string? Choose(string? first, string? second) => !string.IsNullOrWhiteSpace(first) ? first.Trim() : string.IsNullOrWhiteSpace(second) ? null : second.Trim();
     }
@@ -473,6 +482,11 @@ public sealed class ImportService(
             Put("s3", own?["s3"]);
         }
 
+        if (!file.HasNotifications)
+        {
+            Put("notifications", own?["notifications"]);
+        }
+
         if (KeepsOwnSsh(file))
         {
             Put("ssh", own?["ssh"]);
@@ -496,6 +510,28 @@ public sealed class ImportService(
         }
     }
 
+    /// <summary>
+    /// An import must not make this PC start dumping servers by itself. Only a schedule that runs here already, for the very same target, goes on.
+    /// </summary>
+    /// <param name="config">Is changed.</param>
+    /// <returns>The names of the targets.</returns>
+    private static IReadOnlyList<string> SwitchOffBackups(JsonObject config, JsonObject? own)
+    {
+        List<string> names = [];
+        foreach (JsonObject target in (config["mysqlTargets"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            string? name = target["name"]?.ToString();
+            bool isHereAlready = (own?["mysqlTargets"] as JsonArray ?? []).Any(entry => entry?["name"]?.ToString() == name && JsonNode.DeepEquals(entry, target));
+            if (target["backup"] is JsonObject backup && backup["enabled"] is JsonValue value && value.TryGetValue(out bool enabled) && enabled && !isHereAlready)
+            {
+                backup["enabled"] = false;
+                names.Add(name ?? "");
+            }
+        }
+
+        return names;
+    }
+
     private static IReadOnlyList<OmittedPart> DescribeOmitted(ExportFile file, IReadOnlyList<string> ownKeys, AppConfig config)
     {
         List<OmittedPart> parts = [];
@@ -509,6 +545,11 @@ public sealed class ImportService(
             parts.Add(new OmittedPart(ExportPart.S3, S3Effect(config)));
         }
 
+        if (!file.HasNotifications)
+        {
+            parts.Add(new OmittedPart(ExportPart.Notifications, NotificationsEffect(config)));
+        }
+
         return parts;
     }
 
@@ -518,6 +559,10 @@ public sealed class ImportService(
     /// <param name="config">The one after the import; it has the settings of this PC then.</param>
     private static string S3Effect(AppConfig config) =>
         HasS3(config) ? "Not in the file. The settings of this PC stay as they are" : "Not in the file, and this PC has none yet";
+
+    /// <param name="config">As for <see cref="S3Effect"/>.</param>
+    private static string NotificationsEffect(AppConfig config) => config.Notifications is { Channels: { Count: > 0 } channels }
+        ? $"Not in the file. The channels of this PC stay as they are: {string.Join(", ", channels.Select(channel => channel.Name))}" : "Not in the file, and this PC has none yet";
 
     private static bool HasS3(AppConfig config) => !string.IsNullOrEmpty(config.S3?.Bucket);
 
@@ -627,7 +672,7 @@ public sealed class ImportService(
         return dir;
     }
 
-    private async Task<IReadOnlyList<TodoItem>> FindTodoAsync(bool ok, ExportFile file)
+    private async Task<IReadOnlyList<TodoItem>> FindTodoAsync(bool ok, ExportFile file, IReadOnlyList<string> backupsSwitchedOff)
     {
         if (!ok)
         {
@@ -667,6 +712,18 @@ public sealed class ImportService(
         if (!file.HasS3 && !HasS3(config))
         {
             todo.Add(new TodoItem("S3 storage is not set up; the file did not hold it. Until then dumps stay on this PC.", "/general/settings#s3", "S3 storage"));
+        }
+
+        // Only when the other PC had some: an older app did not say.
+        if (file.Omitted?.Contains(ExportPart.Notifications) == true && config.Notifications is not { Channels.Count: > 0 })
+        {
+            todo.Add(new TodoItem("No notification channel is set up; the file did not hold them. Until then no messages are sent.", "/general/settings#notifications", "Notifications"));
+        }
+
+        if (backupsSwitchedOff.Count > 0)
+        {
+            todo.Add(new TodoItem($"{(backupsSwitchedOff.Count == 1 ? "1 backup schedule was" : $"{backupsSwitchedOff.Count} backup schedules were")} imported switched off: {string.Join(", ", backupsSwitchedOff)}. Switch them on if this PC is to make the backups, and off on the other one.",
+                "/general/databases", "Databases"));
         }
 
         // Also what the export blanked, because it held a key that was left out.

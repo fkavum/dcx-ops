@@ -11,6 +11,7 @@ export function describe(summary: ExportSummary) {
     count(summary.hosts, 'host'),
     count(summary.databases, 'database'),
     summary.s3 && 'S3 storage',
+    summary.channels > 0 && count(summary.channels, 'notification channel'),
     summary.keys.length > 0 && `ssh keys ${summary.keys.join(', ')}`,
     count(summary.knownHosts, 'trusted host key'),
     summary.alias && `terminal alias ${summary.alias}`,
@@ -18,6 +19,7 @@ export function describe(summary: ExportSummary) {
   const outside = [
     leftOut('sshKeys') ? 'ssh keys (left out)' : summary.keys.length === 0 && 'ssh keys (there are none)',
     leftOut('s3') ? 'S3 storage (left out)' : !summary.s3 && 'S3 storage (not set up)',
+    leftOut('notifications') ? 'notification channels (left out)' : summary.channels === 0 && 'notification channels (none set up)',
     !summary.alias && 'terminal alias (not set)',
   ]
   return { inside: inside.filter(Boolean).join(' · '), outside: outside.filter(Boolean).join(' · ') }

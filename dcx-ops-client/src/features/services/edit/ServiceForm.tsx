@@ -1,9 +1,10 @@
 import { Anchor, Button, Checkbox, Group, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, TextInput } from '@mantine/core'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useProjectForm } from '../../../api/projectForm'
+import { toNotifyFields, useProjectForm } from '../../../api/projectForm'
 import type { ProjectConfig, ServiceConfig, ServiceStartConfig, ServiceStopConfig, StartModeConfig } from '../../../api/types'
 import { EnvironmentTag } from '../../../components/EnvironmentTag'
+import { NotifyToggle } from '../../../components/NotifyToggle'
 import { Page } from '../../../components/Page'
 import { Panel } from '../../../components/Panel'
 import { SaveBar } from '../../../components/SaveBar'
@@ -43,6 +44,7 @@ function initialValues(project: ProjectConfig, service?: ServiceConfig) {
   return {
     name: service?.name ?? '',
     description: service?.description ?? '',
+    notify: service?.notify ?? null,
     // Every environment has a line; under the name the service uses for it.
     places: project.environments.map(({ name }) => {
       const place = stored.find(({ environment }) => environment.toLowerCase() === name.toLowerCase())
@@ -68,6 +70,7 @@ function toFields(values: Values) {
   return {
     name: values.name,
     description: values.description,
+    notify: toNotifyFields(values.notify),
     environments: sentPlaces(values).map(({ environment, container, ports }) => ({ environment, container, ports: toPorts(ports) })),
     start: values.start.map(({ mode, kind, compose, command, readyPort, readySeconds }) => ({
       mode,
@@ -168,6 +171,7 @@ export function ServiceForm({ project, service }: ServiceFormProps) {
                 spellCheck={false}
               />
               <TextInput label="Description" description="Only for you" value={values.description} error={errorOf('description')} onChange={(event) => set({ description: event.currentTarget.value })} autoComplete="off" />
+              <NotifyToggle label="Notify me when it goes down on this PC" description="Also when you stop it yourself" value={values.notify} onChange={(notify) => set({ notify })} />
             </SimpleGrid>
           </Panel>
 

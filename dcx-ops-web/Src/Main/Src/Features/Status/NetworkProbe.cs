@@ -126,7 +126,12 @@ public static class NetworkProbe
             _ when days < CertificateWarningDays => (EStatusState.Degraded, $"{answer} The certificate ends in {days} days."),
             _ => (EStatusState.Online, answer),
         };
-        return new StatusResult(state, message, latencyMs) { CertificateDays = days };
+        return new StatusResult(state, message, latencyMs)
+        {
+            CertificateDays = days,
+            CertificateEnds = certificateExpiresUtc,
+            IsWarning = state == EStatusState.Degraded && expected,
+        };
     }
 
     /// <summary>Whole days; negative when it has ended.</summary>

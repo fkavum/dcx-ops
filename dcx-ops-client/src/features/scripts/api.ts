@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, type FieldError } from '../../api/client'
-import type { JobInfo, ScriptArgConfig, ScriptConfig } from '../../api/types'
+import type { JobInfo, NotifyEnd, ScriptArgConfig, ScriptConfig } from '../../api/types'
 import { usePathReport } from '../settings/api'
 
 // Twins of Features/Scripts/ScriptsController.cs
@@ -40,6 +40,8 @@ export interface ScriptRequest {
   script: string | null
   args: ArgValues
   draft?: object
+  /** For a run in screen. Missing: as the script says. */
+  notify?: NotifyEnd
 }
 
 /** The backend builds the text, so what is shown is what runs. */
@@ -53,8 +55,7 @@ export function useScriptPreview(request: ScriptRequest, enabled = true) {
   })
 }
 
-export const runScript = (project: string | null, script: string, args: ArgValues) =>
-  api.post<ScriptRun>('/scripts/run', { project, script, args })
+export const runScript = (request: Omit<ScriptRequest, 'draft'>) => api.post<ScriptRun>('/scripts/run', request)
 
 /** Runs the draft without saving it. */
 export const testRunScript = (request: ScriptRequest) => api.post<ScriptRun>('/scripts/test-run', request)

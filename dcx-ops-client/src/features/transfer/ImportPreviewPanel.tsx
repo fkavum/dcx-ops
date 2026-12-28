@@ -20,11 +20,14 @@ const sectionNames: Record<string, string> = {
   general: 'General scripts',
   mysqlTargets: 'Databases',
   s3: 'S3 storage',
+  notifications: 'Notifications',
+  statusChecks: 'Status checks',
+  jobHistory: 'Job history',
   ssh: 'SSH settings',
   tools: 'Program paths',
 }
 
-const partNames: Record<ExportPart, string> = { sshKeys: 'SSH keys', s3: 'S3 storage' }
+const partNames: Record<ExportPart, string> = { sshKeys: 'SSH keys', s3: 'S3 storage', notifications: 'Notifications' }
 
 const changes: Record<RowState, { label: string; color: string }> = {
   same: { label: 'the same', color: 'gray' },
@@ -68,7 +71,7 @@ export function ImportPreviewPanel({ preview, request, isLooking, isApplying, on
 
   const isOmitted = (part: ExportPart) => preview.omitted.some(({ name }) => name === part)
   const rows: Row[] = [
-    ...preview.sections.filter(({ name }) => !(name === 's3' && isOmitted('s3'))).map((section) => ({
+    ...preview.sections.filter(({ name }) => !((name === 's3' || name === 'notifications') && isOmitted(name))).map((section) => ({
       id: section.name,
       name: sectionNames[section.name] ?? section.name,
       state: section.state,

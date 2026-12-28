@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Main.Core.Common;
 using Main.Core.Streams;
@@ -12,6 +13,12 @@ namespace Main.Features.Mysql;
 /// </summary>
 public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService jobs, MysqlInspector inspector)
 {
+    /// <summary>They name every table, so they can be some KB.</summary>
+    private const int MaxDetails = 4 * 1024 * 1024;
+
+    /// <summary>By name, size and time of the dump.</summary>
+    private readonly ConcurrentDictionary<S3File, DumpDetails?> _details = new();
+
     public S3Status Status => storage.Status;
 
     public async Task<IReadOnlyList<BucketDump>> ListAsync(CancellationToken cancellationToken) =>
@@ -20,6 +27,27 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
         .Select(item => new BucketDump(item.Name, MysqlNames.DatabaseOf(item.Name), item.Size, item.ModifiedAt) { Origin = inspector.OriginOf(item.Name, null) })
         .OrderByDescending(dump => dump.UploadedAt)
         .ToList();
+
+    /// <summary>With the details, which are read once for each object: they do not change without it. For dumps of others they are null.</summary>
+    /// <param name="folder">"mysql/", or a folder in it, with "/" at the end.</param>
+    public async Task<IReadOnlyList<(S3File File, DumpDetails? Details)>> ListWithDetailsAsync(string folder, CancellationToken cancellationToken)
+    {
+        if (!folder.StartsWith(MysqlNames.Folder, StringComparison.Ordinal) || !folder.EndsWith('/'))
+        {
+            throw new ArgumentException($"Not a folder of the dumps: {folder}", nameof(folder));
+        }
+
+        IReadOnlyList<S3File> all = await storage.ListAsync(folder, cancellationToken);
+        HashSet<string> names = all.Select(item => item.Name).ToHashSet();
+        List<S3File> dumps = all.Where(item => MysqlNames.IsDump(item.Name) && MysqlNames.OriginOf(item.Name) != null).ToList();
+        await Parallel.ForEachAsync(dumps.Where(item => names.Contains(DumpStore.DetailsNameOf(item.Name)) && !_details.ContainsKey(item)),
+            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken }, async (item, token) =>
+            {
+                string text = await storage.ReadTextAsync(DumpStore.DetailsNameOf(item.Name), MaxDetails, token);
+                _details[item] = DumpStore.ParseDetails(text);
+            });
+        return dumps.Select(item => (item, _details.GetValueOrDefault(item))).ToList();
+    }
 
     public void RequireConfigured()
     {
@@ -129,6 +157,17 @@ public sealed class DumpBucket(S3Storage storage, DumpStore store, IJobService j
         await storage.DescribeAsync(file, cancellationToken); // 404 when it is not there
         await storage.DeleteAsync(file, cancellationToken);
         await storage.DeleteAsync(DumpStore.DetailsNameOf(file), cancellationToken);
+    }
+
+    /// <summary>After an upload, before the file here is deleted: asks the bucket again what it has.</summary>
+    public async Task RequireStoredAsync(string file, CancellationToken cancellationToken)
+    {
+        LocalDump dump = store.Get(MysqlNames.CheckInFolder(file));
+        (long size, string? sha256) = await storage.DescribeAsync(file, cancellationToken);
+        if (size != dump.Size || sha256 == null || sha256 != dump.Details?.Sha256)
+        {
+            throw new InvalidOperationException($"The bucket does not hold the same file: {size} bytes, sha256 {sha256 ?? "unknown"}.");
+        }
     }
 
     private async Task TryDownloadDetailsAsync(string file, CancellationToken cancellationToken)

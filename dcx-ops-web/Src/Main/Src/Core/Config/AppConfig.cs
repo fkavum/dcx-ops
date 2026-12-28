@@ -24,6 +24,12 @@ public sealed class AppConfig
     public List<MysqlTargetConfig> MysqlTargets { get; set; } = [];
     public DatabaseViewerConfig DatabaseViewer { get; set; } = new();
     public S3Config? S3 { get; set; }
+
+    /// <summary>Null when nothing was set up yet.</summary>
+    public NotificationsConfig? Notifications { get; set; }
+
+    public StatusChecksConfig StatusChecks { get; set; } = new();
+    public JobHistoryConfig JobHistory { get; set; } = new();
     public SshConfig Ssh { get; set; } = new();
 
     /// <summary>Tool name to absolute path, for tools the resolver does not find by itself.</summary>
@@ -93,6 +99,9 @@ public sealed class HostConfig
 
     /// <summary>The folder on that host which holds the projects: starts with "/" or "~/". Relative script and log paths start here.</summary>
     public string? ProjectsRoot { get; set; }
+
+    /// <summary>Messages when its state on the status pages changes. Null: off.</summary>
+    public NotifyConfig? Notify { get; set; }
 
     public string Alias => string.IsNullOrEmpty(SshAlias) ? Name : SshAlias;
 }
@@ -166,6 +175,12 @@ public sealed class MysqlTargetConfig
 
     /// <summary>Restore is locked for this target.</summary>
     public bool Protected { get; set; }
+
+    /// <summary>Messages when its state on the status pages changes. Null: off.</summary>
+    public NotifyConfig? Notify { get; set; }
+
+    /// <summary>Dumps on a schedule. Null: none was set up.</summary>
+    public BackupConfig? Backup { get; set; }
 }
 
 /// <summary>Limits of the read-only database viewer, for the sake of the server and the browser.</summary>
@@ -193,6 +208,9 @@ public sealed class S3Config
     public string Prefix { get; set; } = "";
 
     public bool ForcePathStyle { get; set; } = true;
+
+    /// <summary>Messages when its state on the status pages changes. Null: off.</summary>
+    public NotifyConfig? Notify { get; set; }
 }
 
 public sealed class SshConfig

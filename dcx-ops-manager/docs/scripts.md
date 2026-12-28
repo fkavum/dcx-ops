@@ -88,8 +88,8 @@ Who can still see it: the script and whatever it starts, the same user and root 
 
 ## Remote runs
 
-Everything about a run is on its host, in `~/.dcx-ops/runs/<project>-<script>-<yyyyMMdd-HHmmss>/`; the app stores nothing and asks
-the host. That is how it finds runs again after a restart.
+Everything about a run is on its host, in `~/.dcx-ops/runs/<project>-<script>-<yyyyMMdd-HHmmss>/`; the app stores only whose end it
+shall tell, and asks the host for the rest. That is how it finds runs again after a restart.
 
 | File | |
 |---|---|
@@ -124,6 +124,20 @@ programs that ask for a password want one. On this PC, too, "Inside screen" is t
 - On the host the text is in a file of a private folder in `$TMPDIR` or `/tmp` until screen has read it, normally some milliseconds; then `readreg`, `paste`, and the register is emptied. Not `stuff`: its text
   would be in the process list, and it gives `^`, `\` and `$` a meaning. When the host fails in just that moment, the file stays.
 
+### Notify me when it ends
+
+A switch in the run form (also for a test run), on the page of a run that is alive, and as a bell in the lists. "Only when it fails" leaves out the good ones. What it is at first is
+`notifyEnd` of the script (`off`, `on`, `onFailure`), set in the editor below "Inside screen". It is for `screen` only: a job has its own switch while it runs, and ends with the app anyway.
+
+- `RunWatcher` asks the host **once a minute** (background task `run-watch`, there only while something is watched), with no page open. All runs of a host are one question, through the
+  connection that the watched logs use too (`HostLink`): one login, and its waits after a host that is off or a login that is refused.
+- The list is in `.data/remote-runs/notify.json`. **A run that ended while the app was off** is told at the next start, with the time when it really ended.
+- One message: script, host, project, result, how long it took, and the end of the log (3 lines, 8 when it failed), with [secrets taken out](notifications.md#send-a-notification). What the script prints of a
+  `secret` argument is not known to be one: the app does not keep the value. The entry is removed before the message goes out, so there is never a second one.
+- **Nothing is sent** for a run that is stopped or removed here, or that ends with 130 after Ctrl-C from here.
+- **"Broke off"**: no session and no exit code. **"Is watched no more"**: its folder or its host is gone, or the host could not be asked for 7 days. The first two only after a second look.
+- **"Seems to wait for input"**, once for a run with the switch fully on: nothing came for 45 seconds, and the last line is not finished and ends with `:`, `?`, `[y/N]` or the like. A guess.
+
 The bash programs are in `SessionScripts.cs`. They go through the input of `bash -s`, so arguments and `env` values are quoted once
 and never appear in a process list of ssh.
 
@@ -136,4 +150,5 @@ and never appear in a process list of ssh.
 | `GET /api/remote-sessions?host=` | runs and other sessions; empty host = this PC |
 | `POST /api/remote-sessions/follow` | `{ host, session, fromStart }`, answers a `TailInfo` |
 | `POST /api/remote-sessions/input` | `{ host, session, text, enter, hidden }` or `{ host, session, key }` with `enter`, `ctrlC`, `ctrlD`; answers nothing |
+| `PUT /api/remote-sessions/notify` | `{ host, session, notify }`; 409 when it has ended. `run` and `test-run` above take a `notify`, too; without it that of the script counts |
 | `POST /api/remote-sessions/stop`, `/remove` | `{ host, session }`, `{ host, sessions }` |

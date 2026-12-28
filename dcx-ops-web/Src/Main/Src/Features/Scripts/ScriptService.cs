@@ -62,7 +62,7 @@ public sealed class ScriptService(IConfigStore configStore, IJobService jobs, Re
         string? project = string.IsNullOrEmpty(request.Project) ? null : request.Project;
         if (script.Runner == EScriptRunner.Screen)
         {
-            (JobInfo start, string session) = await sessions.StartAsync(target.Host, script.Id, project, title, command);
+            (JobInfo start, string session) = await sessions.StartAsync(target.Host, script.Id, project, title, command, request.Notify ?? script.NotifyEnd);
             return new ScriptRun(start, start.State == Core.Streams.ERunState.Succeeded ? session : null);
         }
 

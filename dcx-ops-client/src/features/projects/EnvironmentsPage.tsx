@@ -10,6 +10,7 @@ import { ErrorNote } from '../../components/ErrorNote'
 import { MoveButtons } from '../../components/MoveButtons'
 import { Page } from '../../components/Page'
 import { Panel } from '../../components/Panel'
+import { NotifyBell } from '../status/NotifyBell'
 import { EndpointDialog } from './EndpointDialog'
 import { EnvironmentDialog } from './EnvironmentDialog'
 import { RemoveDialog } from './RemoveDialog'
@@ -43,10 +44,11 @@ export default function EnvironmentsPage({ config, project }: ProjectSectionProp
           { key: 'expected', title: 'Expects', width: 150, render: ({ kind, expectedStatus }) => (kind === 'tcp' ? 'an open port' : (expectedStatus ?? 'any 2xx')) },
           {
             key: 'actions',
-            width: 210,
+            width: 240,
             align: 'right',
             render: (endpoint) => (
               <Group gap={4} justify="flex-end" wrap="nowrap">
+                <NotifyBell id={`endpoint/${project.id}/${environment.name}/${endpoint.name}`} title={endpoint.name} projects={[project.id]} />
                 {keys.length > 1 && <MoveButtons keys={keys} item={endpoint.name} disabled={change.isPending} onSort={sort(place)} />}
                 <Button size="compact-xs" variant="subtle" aria-label={`Edit endpoint ${endpoint.name}`} onClick={() => setOpen({ kind: 'endpoint', environment: environment.name, endpoint })}>
                   Edit…

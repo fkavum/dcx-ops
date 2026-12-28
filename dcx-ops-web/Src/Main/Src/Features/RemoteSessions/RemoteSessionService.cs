@@ -12,9 +12,9 @@ using Main.Features.Ssh.Contracts;
 
 namespace Main.Features.RemoteSessions;
 
-/// <summary>Scripts in detached screen sessions, on a host or on this PC. Keeps nothing in memory: the host is asked every time.</summary>
+/// <summary>Scripts in detached screen sessions, on a host or on this PC. The host is asked every time; here is only whose end shall be told.</summary>
 public sealed partial class RemoteSessionService(
-    ISshCommandBuilder ssh, IProcessRunner runner, ITailService tails, IJobService jobs, IConfigStore configStore)
+    ISshCommandBuilder ssh, IProcessRunner runner, ITailService tails, IJobService jobs, IConfigStore configStore, RunNotices notices)
 {
     public const string StartJobKind = "remote-start";
 
@@ -32,7 +32,7 @@ public sealed partial class RemoteSessionService(
     /// <summary>
     /// Starts the script in a new session. The returned job only covers the start; it has ended when this returns.
     /// </summary>
-    public async Task<(JobInfo Job, string Session)> StartAsync(string? host, string scriptId, string? project, string title, ScriptCommand command)
+    public async Task<(JobInfo Job, string Session)> StartAsync(string? host, string scriptId, string? project, string title, ScriptCommand command, ENotifyEnd notify = ENotifyEnd.Off)
     {
         RequireUnix(host);
         string session = NewName(project, scriptId, DateTime.Now);
@@ -44,14 +44,46 @@ public sealed partial class RemoteSessionService(
             CommandLine = $"{HostLabel(host)}: screen -dmS {session}: {label.CommandLine}",
             Meta = new Dictionary<string, string> { ["host"] = host ?? "", ["session"] = session, ["script"] = scriptId },
         });
-        return (await jobs.WaitAsync(job.Id), session);
+        job = await jobs.WaitAsync(job.Id);
+        if (job.State == ERunState.Succeeded)
+        {
+            notices.Set(new WatchedRun(KeyOf(host), session, notify, title, project));
+        }
+
+        return (job, session);
     }
 
     public async Task<SessionList> ListAsync(string? host, CancellationToken cancellationToken)
     {
         RequireUnix(host);
         string output = await AskAsync(host, SessionScripts.List(), TimeSpan.FromSeconds(20), cancellationToken);
-        return SessionListParser.Parse(output, id => AttachCommand(host, id));
+        SessionList list = SessionListParser.Parse(output, id => AttachCommand(host, id));
+        return list with { Sessions = list.Sessions.Select(session => session with { Notify = notices.Get(KeyOf(host), session.Name) }).ToList() };
+    }
+
+    /// <summary>"Notify me when it ends", for a run that is going on.</summary>
+    public async Task SetNotifyAsync(string? host, string session, ENotifyEnd notify, CancellationToken cancellationToken)
+    {
+        RequireUnix(host);
+        CheckName(session);
+        if (notify == ENotifyEnd.Off)
+        {
+            notices.Take(KeyOf(host), session);
+            return;
+        }
+
+        RunCheck? run = RunCheck.ParseAll(await AskAsync(host, SessionScripts.Check([session]), TimeSpan.FromSeconds(20), cancellationToken)).FirstOrDefault();
+        if (run?.State == null)
+        {
+            throw ApiException.NotFound("This run is no longer on the host.");
+        }
+
+        if (run.State.Value.IsFinished())
+        {
+            throw ApiException.Conflict("It has ended already.");
+        }
+
+        notices.Set(new WatchedRun(KeyOf(host), session, notify, run.Label?.Title ?? session, run.Label?.Project));
     }
 
     /// <param name="fromStart">The whole log instead of its last part.</param>
@@ -69,6 +101,7 @@ public sealed partial class RemoteSessionService(
     {
         CheckName(session);
         await AskAsync(host, SessionScripts.Stop(session), TimeSpan.FromSeconds(30), CancellationToken.None);
+        notices.Take(KeyOf(host), session); // whoever stops it knows
     }
 
     /// <summary>Types into the terminal of a run. What is sent is kept nowhere, and is in no message.</summary>
@@ -95,6 +128,10 @@ public sealed partial class RemoteSessionService(
         {
             string script = SessionScripts.Input(request.Session, keys, request.Hidden && request.Key == null);
             await AskAsync(request.Host, script, TimeSpan.FromSeconds(30), CancellationToken.None);
+            if (request.Key == ESessionKey.CtrlC)
+            {
+                notices.Change(KeyOf(request.Host), request.Session, run => run with { Interrupted = true });
+            }
         }
         finally
         {
@@ -123,6 +160,10 @@ public sealed partial class RemoteSessionService(
         if (sessions.Count > 0)
         {
             await AskAsync(host, SessionScripts.Remove(sessions), TimeSpan.FromSeconds(30), CancellationToken.None);
+            foreach (string session in sessions)
+            {
+                notices.Take(KeyOf(host), session);
+            }
         }
     }
 
@@ -130,6 +171,9 @@ public sealed partial class RemoteSessionService(
     public ProcessSpec BashOn(string? host, string script) => ssh.BuildCommand(host, "exec bash -s") with { StdinText = script + "\n" };
 
     public string HostLabel(string? host) => ssh.IsLocal(host) ? "this PC" : host!;
+
+    /// <summary>One name for all the ways to say "this PC".</summary>
+    private string KeyOf(string? host) => ssh.IsLocal(host) ? "" : host!;
 
     /// <summary>Readable, unique to the second, and safe for a folder and for screen: project-script-timestamp.</summary>
     public static string NewName(string? project, string scriptId, DateTime now)

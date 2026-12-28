@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link, NavLink, useParams } from 'react-router-dom'
 import { useJobs } from '../api/hooks'
 import type { AppConfig } from '../api/types'
+import { MutedBadge } from '../features/notifications/MutedBadge'
 import { ProjectDot } from '../features/status/ProjectDot'
 
 interface ShellProps {
@@ -42,6 +43,7 @@ export function Shell({ config, menu, base, children }: ShellProps) {
             + Project
           </Link>
         </nav>
+        <MutedBadge />
         {active > 0 && (
           <Badge component={Link} to="/general/jobs" color="blue" style={{ cursor: 'pointer' }}>
             {active} running

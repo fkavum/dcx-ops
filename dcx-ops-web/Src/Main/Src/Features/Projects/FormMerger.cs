@@ -22,6 +22,7 @@ public sealed class FormMerger
         [typeof(ServiceConfig)] = "name",
         [typeof(ServiceEnvironmentConfig)] = "environment",
         [typeof(LogSourceConfig)] = "name",
+        [typeof(LogAlertConfig)] = "name",
         [typeof(ServiceStartConfig)] = "mode",
         [typeof(StartModeConfig)] = "id",
         [typeof(ScriptConfig)] = "id",
@@ -30,7 +31,7 @@ public sealed class FormMerger
     };
 
     /// <summary>Spaces at the ends of these may be meant.</summary>
-    private static readonly HashSet<string> Untrimmed = ["format", "default", "shell", "separator"];
+    private static readonly HashSet<string> Untrimmed = ["format", "default", "shell", "separator", "pattern", "ignore"];
 
     private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
 

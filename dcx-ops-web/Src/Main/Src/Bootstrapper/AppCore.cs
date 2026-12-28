@@ -1,6 +1,7 @@
 using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
+using Main.Core.Scheduling;
 using Main.Core.Streams;
 using Microsoft.Extensions.FileProviders;
 
@@ -23,6 +24,11 @@ public static class AppCore
         }
 
         services.AddSingleton<IProcessRunner, ProcessRunner>();
+
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<BackgroundScheduler>();
+        services.AddSingleton<IBackgroundScheduler>(provider => provider.GetRequiredService<BackgroundScheduler>());
+        services.AddHostedService(provider => provider.GetRequiredService<BackgroundScheduler>());
 
         services.AddSingleton<TailService>();
         services.AddSingleton<ITailService>(provider => provider.GetRequiredService<TailService>());

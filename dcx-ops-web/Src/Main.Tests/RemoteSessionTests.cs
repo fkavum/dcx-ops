@@ -6,6 +6,7 @@ using Main.Features.Jobs;
 using Main.Features.RemoteSessions;
 using Main.Features.Scripts;
 using Main.Features.Ssh.Contracts;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Main.Tests;
 
@@ -149,7 +150,7 @@ public sealed class RemoteSessionTests : IDisposable
         }
 
         RemoteSessionService Service(IJobService jobs) =>
-            new(new OtherHome(home), _app.Runner, new TailService(_app.Runner), jobs, _app.Config);
+            new(new OtherHome(home), _app.Runner, new TailService(_app.Runner), jobs, _app.Config, new RunNotices(_app.Paths, NullLogger<RunNotices>.Instance));
     }
 
     internal sealed class OtherHome(string home) : ISshCommandBuilder

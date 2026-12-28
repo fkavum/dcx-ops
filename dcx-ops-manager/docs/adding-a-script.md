@@ -52,6 +52,7 @@ Drag an argument by its handle to change the order.
 - A **dry run that is on by default** makes the first click harmless.
 - A script that asks questions gets no answer as a job. Find its option for that (`--yes`, `-y`, `--non-interactive`) and add it as "Always passed".
 - One that needs an answer runs **Inside screen**: it waits, and "Send input" below the output answers it.
+- For a long one **Inside screen**, switch "Notify me when it ends" on there: then every run begins with it.
 - For a password, let the script use a variable when it is set and ask when it is not, and add a **Secret** for that variable. Then it can be filled in before the run or answered during it.
   See [scripts.md](scripts.md#secrets).
 

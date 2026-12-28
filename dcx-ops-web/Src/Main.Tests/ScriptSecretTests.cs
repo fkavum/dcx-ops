@@ -16,6 +16,7 @@ using Main.Features.Ssh;
 using Main.Features.Ssh.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Main.Tests;
 
@@ -53,7 +54,7 @@ public sealed class ScriptSecretTests : IDisposable
 
     private static string Sum(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    private RemoteSessionService Sessions(ISshCommandBuilder? ssh = null) => new(ssh ?? new RemoteSessionTests.OtherHome(_home), _app.Runner, new TailService(_app.Runner), _app.Jobs, _app.Config);
+    private RemoteSessionService Sessions(ISshCommandBuilder? ssh = null) => new(ssh ?? new RemoteSessionTests.OtherHome(_home), _app.Runner, new TailService(_app.Runner), _app.Jobs, _app.Config, new RunNotices(_app.Paths, NullLogger<RunNotices>.Instance));
 
     // ---- the argument
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Main.Core.Common;
 using Main.Core.Config;
@@ -20,6 +21,9 @@ public static partial class MysqlNames
 
     [GeneratedRegex(@"^(?<rest>.+)_\d{8}_\d{6}Z(_\d+)?\.sql(\.gz)?\z", RegexOptions.IgnoreCase)]
     private static partial Regex OriginPattern();
+
+    [GeneratedRegex(@"^(?<time>[0-9]{8}_[0-9]{6})Z(_[0-9]+)?\.sql\.gz\z")]
+    private static partial Regex StampPattern();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}\z")]
     private static partial Regex ServerPattern();
@@ -67,6 +71,18 @@ public static partial class MysqlNames
         Match match = OriginPattern().Match(parts[3]);
         bool isOurs = match.Success && match.Groups["rest"].Value.StartsWith(parts[2] + "_", StringComparison.Ordinal);
         return (parts[1], parts[2], isOurs ? match.Groups["rest"].Value[(parts[2].Length + 1)..] : "");
+    }
+
+    /// <summary>
+    /// When a dump was made that has exactly the name <see cref="DumpName"/> gives for this place. Null for any other name, also when it only looks like one:
+    /// "orders_prod_eu_…" is not of "prod".
+    /// </summary>
+    public static DateTime? TimeOf(string file, string server, string database, string environment)
+    {
+        string start = $"{Folder}{server}/{database}/{database}_{FileSafe(environment)}_";
+        return file.StartsWith(start, StringComparison.Ordinal) && StampPattern().Match(file[start.Length..]) is { Success: true } match
+               && DateTime.TryParseExact(match.Groups["time"].Value, "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime time)
+            ? time : null;
     }
 
     /// <summary>For everything that touches the bucket: the rest of it is not ours.</summary>

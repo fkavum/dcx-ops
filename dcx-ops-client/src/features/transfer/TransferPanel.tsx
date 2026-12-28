@@ -11,7 +11,7 @@ export function TransferPanel() {
       <Group justify="space-between">
         <Text fz="sm" flex={1} miw={260}>
           The file holds the whole config with its passwords, the ssh keys, the trusted host keys, the terminal alias and the addresses of all
-          repositories. The ssh keys and the S3 settings can be left out.
+          repositories. The ssh keys, the S3 settings and the notification channels can be left out.
         </Text>
         <Group gap="xs">
           <Button onClick={() => setExporting(true)}>Export…</Button>

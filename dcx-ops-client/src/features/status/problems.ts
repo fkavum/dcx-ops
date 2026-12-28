@@ -16,7 +16,7 @@ export const explanations: Partial<Record<Problem, string>> = {
     'Something answered, but the connection ended before the login was decided. The server may still be starting, refuse connections from here for a while, or not be an ssh server at all. “Set up” tries again step by step.',
   targetConfig: 'The form of the target still has an empty field or a CHANGE_ME value.',
   program: 'Dumps and restores run the mysql programs on the machine named in the message. Browsing does not need them.',
-  docker: 'The database runs in a Docker container, so nothing can reach it before Docker runs. On a Mac or Windows PC that is Docker Desktop.',
+  docker: 'It runs in a Docker container, so nothing can reach it before Docker runs. On a Mac or Windows PC that is Docker Desktop.',
   container: 'The database runs in a Docker container, and that container is not running. Its data is still there; it can be used again as soon as the container is started.',
   server: 'The machine can be reached, but no MySQL answers there. It is stopped, still starting, or listens on another address or port than the target says.',
   login: 'MySQL runs and answers. Only the user or the password in the target is wrong, or this user may not log in from here.',

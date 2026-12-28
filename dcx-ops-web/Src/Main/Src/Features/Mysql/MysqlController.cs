@@ -1,5 +1,6 @@
 using Main.Core.Config;
 using Main.Features.Jobs;
+using Main.Features.Mysql.Backups;
 using Main.Features.S3;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,7 +9,7 @@ namespace Main.Features.Mysql;
 [ApiController]
 [Route("api/mysql")]
 public sealed class MysqlController(
-    MysqlInspector inspector, DumpStore store, DumpBucket bucket, DumpService dumps, RestoreService restores, TargetSettings settings) : ControllerBase
+    MysqlInspector inspector, DumpStore store, DumpBucket bucket, DumpService dumps, RestoreService restores, TargetSettings settings, BackupStates backupStates) : ControllerBase
 {
     /// <summary>From the config only; connects to nothing.</summary>
     [HttpGet("targets")]
@@ -25,6 +26,7 @@ public sealed class MysqlController(
     public IReadOnlyList<TargetInfo> ChangeTarget(string name, TargetForm form)
     {
         settings.Save(name, form);
+        backupStates.Rename(name, (form.Name ?? "").Trim());
         return inspector.List();
     }
 

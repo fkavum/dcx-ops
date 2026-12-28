@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
+import type { NotifyConfig } from '../../api/types'
 
 // ---- projects root: Features/Config/PathReport.cs
 
@@ -49,6 +50,8 @@ export interface S3Form {
   secretKey: string | null
   prefix: string
   forcePathStyle: boolean
+  /** Null leaves it as it is stored. */
+  notify: NotifyConfig | null
 }
 
 export interface S3TestResult {

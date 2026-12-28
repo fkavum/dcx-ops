@@ -1,12 +1,14 @@
 import { Alert, Button, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
-import { useProjectForm } from '../../api/projectForm'
+import { toNotifyFields, useProjectForm } from '../../api/projectForm'
 import type { EndpointConfig, ProjectConfig } from '../../api/types'
 import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { ErrorNote } from '../../components/ErrorNote'
+import { NotifyToggle } from '../../components/NotifyToggle'
 import { SaveBar } from '../../components/SaveBar'
 import { FormDialog } from '../../components/FormDialog'
 import { testEndpoint } from '../status/api'
+import { CertificateToggle } from '../status/NotifyBell'
 import { stateColors, stateLabels } from '../status/states'
 
 interface EndpointDialogProps {
@@ -16,6 +18,8 @@ interface EndpointDialogProps {
   endpoint?: EndpointConfig
   onClose: () => void
 }
+
+const isHttps = (kind: EndpointConfig['kind'], url: string) => kind === 'http' && /^\s*https:/i.test(url)
 
 /** A whole number, or what was typed, for the backend to refuse. */
 const toNumber = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : text.trim() || null)
@@ -33,13 +37,17 @@ export function EndpointDialog({ project, environment, endpoint, onClose }: Endp
       url: endpoint?.url ?? '',
       expectedStatus: String(endpoint?.expectedStatus ?? ''),
       address: endpoint?.address ?? '',
+      notify: endpoint?.notify ?? null,
+      certificateNotify: endpoint?.certificateNotify ?? null,
     },
     // What the other kind needs is not kept.
-    toFields: ({ expectedStatus, url, address, ...values }) => ({
+    toFields: ({ expectedStatus, url, address, notify, certificateNotify, ...values }) => ({
       ...values,
       url: values.kind === 'http' ? url : null,
       expectedStatus: values.kind === 'http' ? toNumber(expectedStatus) : null,
       address: values.kind === 'tcp' ? address : null,
+      notify: toNotifyFields(notify),
+      certificateNotify: isHttps(values.kind, url) ? toNotifyFields(certificateNotify) : null,
     }),
   })
   const { values, errorOf } = form
@@ -89,6 +97,8 @@ export function EndpointDialog({ project, environment, endpoint, onClose }: Endp
           ) : (
             <TextInput label="Address" withAsterisk description="Host and port. Not for MySQL: it blocks who only connects and leaves" placeholder="game.example.com:9000" value={values.address} error={errorOf('address')} onChange={(event) => set({ address: event.currentTarget.value })} autoComplete="off" spellCheck={false} />
           )}
+          <NotifyToggle label="Notify me when it goes down" value={values.notify} onChange={(notify) => set({ notify })} />
+          {isHttps(values.kind, values.url) && <CertificateToggle notify={values.notify} value={values.certificateNotify} onChange={(certificateNotify) => set({ certificateNotify })} />}
           <ErrorNote error={test.error} />
           {test.data && !test.isPending && (
             <Alert color={stateColors[test.data.state]} py="xs" role="status" title={stateLabels[test.data.state]}>

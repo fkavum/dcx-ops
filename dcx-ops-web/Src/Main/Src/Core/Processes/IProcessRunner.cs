@@ -16,6 +16,9 @@ public interface IProcessRunner
     /// </summary>
     Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter output, CancellationToken cancellationToken);
 
+    /// <summary>The same with the error output by itself, for a program whose lines are read and not only shown.</summary>
+    Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter output, IOutputWriter errors, CancellationToken cancellationToken);
+
     /// <summary>For short questions whose answer the code needs ("docker ps", "ssh host screen -ls"). A timeout is a result, not an exception.</summary>
     Task<CapturedResult> CaptureAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default);
 

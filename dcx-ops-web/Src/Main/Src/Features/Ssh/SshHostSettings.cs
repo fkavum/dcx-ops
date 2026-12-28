@@ -1,12 +1,14 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Main.Core.Common;
 using Main.Core.Config;
+using Main.Features.RemoteSessions;
 using Main.Features.Ssh.Contracts;
 
 namespace Main.Features.Ssh;
 
 /// <summary>Adds, changes and removes the servers in the app config, and has the ssh config follow.</summary>
-public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder)
+public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, RunNotices? runs = null)
 {
     /// <param name="original">The host to change; null for a new one.</param>
     public async Task SaveAsync(string? original, HostForm form)
@@ -31,7 +33,13 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder)
                 entry = Require(hosts, original);
             }
 
+            JsonNode? notify = form.Notify == null ? entry["notify"]?.DeepClone() : JsonSerializer.SerializeToNode(NotifyConfig.Clean(form.Notify), AppJson.Options);
             ConfigText.Merge(entry, host);
+            if (notify != null)
+            {
+                entry["notify"] = notify;
+            }
+
             files.Main = ConfigText.SetSection(text, "hosts", hosts);
             if (original != null && original != host.Name)
             {
@@ -52,6 +60,11 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder)
                 SshFolder.RequireKey(SshHome.Of(config), saved.Key);
             }
         });
+        if (original != null)
+        {
+            runs?.RenameHost(original, host.Name!);
+        }
+
         await folder.WriteConfigAsync();
     }
 

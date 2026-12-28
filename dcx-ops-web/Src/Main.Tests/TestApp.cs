@@ -50,6 +50,7 @@ public sealed class TestApp : IDisposable
     {
         ["DCX_OPS_CONFIG"] = Path.Combine(Root, "local.config.json"),
         ["DCX_OPS_DATA"] = Path.Combine(Root, "data"),
+        ["DCX_OPS_BACKGROUND"] = "off", // a test that wants it says so
     };
 
     /// <summary>What a restarted app would have: same data folder, empty memory.</summary>

@@ -13,7 +13,7 @@ public sealed partial class PublicFilesTests
     private static readonly string[] Skipped = ["bin", "obj", "node_modules", "wwwroot", "TestResults"];
 
     /// <summary>Real sites that the app or its documents talk about.</summary>
-    private static readonly HashSet<string> KnownSites = ["github.com", "docs.github.com", "gitlab.com", "www.w3.org"];
+    private static readonly HashSet<string> KnownSites = ["github.com", "docs.github.com", "gitlab.com", "www.w3.org", "api.telegram.org", "discord.com"];
 
     [Fact]
     public void ExamplesTestsAndTemplates_HoldNothingReal()

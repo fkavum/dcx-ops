@@ -22,8 +22,9 @@ public sealed record S3Check(string Name, ECheckState State, string? Message);
 public sealed record S3TestResult(bool Ok, IReadOnlyList<S3Check> Checks);
 
 /// <summary>The "s3" section as the page sends it. A secret that comes back masked, or not at all, means the stored one.</summary>
+/// <param name="Notify">Null: stays as it is stored. To switch it off, send one that is not enabled.</param>
 public sealed record S3Form(
-    string? Endpoint, string? Region, string? Bucket, string? AccessKey, string? SecretKey, string? Prefix, bool ForcePathStyle = true);
+    string? Endpoint, string? Region, string? Bucket, string? AccessKey, string? SecretKey, string? Prefix, bool ForcePathStyle = true, NotifyConfig? Notify = null);
 
 /// <summary>Changes and tries the "s3" section.</summary>
 public sealed class S3Settings(IConfigStore configStore, S3Storage storage)
@@ -165,6 +166,7 @@ public sealed class S3Settings(IConfigStore configStore, S3Storage storage)
             SecretKey = SecretMask.Restore(sent.SecretKey, stored?.SecretKey),
             Prefix = (sent.Prefix ?? "").Trim(),
             ForcePathStyle = sent.ForcePathStyle,
+            Notify = sent.Notify == null ? stored?.Notify : NotifyConfig.Clean(sent.Notify),
         };
     }
 }

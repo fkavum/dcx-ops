@@ -72,6 +72,12 @@ public sealed record DumpDetails(string Target, string Database, string ServerVe
     /// <summary>Taken by a restore, of what it was about to overwrite.</summary>
     public bool BeforeRestore { get; init; }
 
+    /// <summary>Made by the schedule of the target. Only such a dump is ever removed by itself.</summary>
+    public bool Scheduled { get; init; }
+
+    /// <summary>Tables and views that the database had on the server, counted for a scheduled dump: all of them are in it.</summary>
+    public int? TablesAtSource { get; init; }
+
     public IReadOnlyList<string> Tables { get; init; } = [];
     public IReadOnlyList<string> Views { get; init; } = [];
 }

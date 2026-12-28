@@ -35,7 +35,7 @@ export default function DatabasesPage(props: DatabasesPageProps) {
   )
 }
 
-const jobKinds = ['mysql-dump', 'mysql-restore', 's3-upload', 's3-download']
+const jobKinds = ['mysql-dump', 'mysql-restore', 'mysql-restore-test', 'mysql-cleanup', 's3-upload', 's3-download']
 
 function Overview({ config, project, base }: DatabasesPageProps & { base: string }) {
   const navigate = useNavigate()

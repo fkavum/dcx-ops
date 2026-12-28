@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
-import type { AppConfig, RunState, TailInfo, ScriptConfig } from '../../api/types'
+import type { AppConfig, NotifyEnd, RunState, TailInfo, ScriptConfig } from '../../api/types'
 import { findEnvironment } from '../../components/environments'
 
 // Twins of Features/RemoteSessions/SessionListParser.cs
@@ -13,6 +13,8 @@ export interface RemoteSession {
   logBytes: number
   /** To open the session in the user's own terminal. */
   attachCommand: string
+  /** Whether a message is sent when it ends. */
+  notify: NotifyEnd
 }
 
 export interface SessionList {
@@ -73,6 +75,15 @@ export interface SessionInput {
 
 /** Types into the terminal of a run. Not a mutation: those remember what was sent. */
 export const sendInput = (host: string, session: string, input: SessionInput) => api.post<void>('/remote-sessions/input', { host, session, ...input })
+
+/** Waits for the list: the switch shows what the backend has. */
+export function useSetRunNotify(host: string) {
+  const refresh = useRefreshSessions()
+  return useMutation({
+    mutationFn: (request: { session: string; notify: NotifyEnd }) => api.put('/remote-sessions/notify', { host, ...request }),
+    onSettled: () => refresh(host),
+  })
+}
 
 export function useStopSession(host: string) {
   const refresh = useRefreshSessions()

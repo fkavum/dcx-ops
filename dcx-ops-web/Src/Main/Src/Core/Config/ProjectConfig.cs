@@ -33,6 +33,9 @@ public sealed class ProjectConfig
 
     public List<ScriptConfig> Scripts { get; set; } = [];
 
+    /// <summary>Messages when a line of a log matches.</summary>
+    public List<LogAlertConfig> LogAlerts { get; set; } = [];
+
     /// <summary>Names of the <see cref="AppConfig.MysqlTargets"/> that belong to this project.</summary>
     public List<string> Databases { get; set; } = [];
 
@@ -121,6 +124,12 @@ public sealed class EndpointConfig
 
     /// <summary>For kind http. Default: any 2xx.</summary>
     public int? ExpectedStatus { get; set; }
+
+    /// <summary>Messages when its state on the status pages changes. Null: off.</summary>
+    public NotifyConfig? Notify { get; set; }
+
+    /// <summary>For https: messages before its certificate ends. Null: as <see cref="Notify"/>.</summary>
+    public NotifyConfig? CertificateNotify { get; set; }
 }
 
 // ---- services
@@ -140,6 +149,9 @@ public sealed class ServiceConfig
 
     /// <summary>Null: its job is ended, and a container it runs in is stopped.</summary>
     public ServiceStopConfig? Stop { get; set; }
+
+    /// <summary>Messages when its state on this PC changes. Null: off.</summary>
+    public NotifyConfig? Notify { get; set; }
 
     public ServiceEnvironmentConfig? In(string environment) =>
         Environments.FirstOrDefault(item => item.Environment.Equals(environment, StringComparison.OrdinalIgnoreCase));
@@ -188,6 +200,63 @@ public sealed class LogSourceConfig
 
     /// <summary>Follow only the most recently written file of those that match; otherwise all of them.</summary>
     public bool NewestOnly { get; set; }
+}
+
+public enum ELogAlertSeverity
+{
+    Problem,
+    Info,
+}
+
+/// <summary>
+/// Watches logs while the app runs, and sends a message when lines match. It is in a list of the project and not in a log source, because one may
+/// be about several: those that fit <see cref="Service"/>, <see cref="Environment"/> and <see cref="Source"/>.
+/// </summary>
+public sealed class LogAlertConfig
+{
+    /// <summary>Unique within the project; the headline of its messages.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>False: its logs are not read for it.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Name of a service. Empty: all.</summary>
+    public string? Service { get; set; }
+
+    /// <summary>Name of an environment. Empty: all.</summary>
+    public string? Environment { get; set; }
+
+    /// <summary>Name of a log source; only together with the service and the environment. Empty: all.</summary>
+    public string? Source { get; set; }
+
+    /// <summary>What to look for in a line, without its colours.</summary>
+    public string Pattern { get; set; } = "";
+
+    /// <summary><see cref="Pattern"/> and <see cref="Ignore"/> are regular expressions; otherwise plain text.</summary>
+    public bool Regex { get; set; }
+
+    public bool MatchCase { get; set; }
+
+    /// <summary>Lines with this do not count.</summary>
+    public string? Ignore { get; set; }
+
+    /// <summary>So many lines within <see cref="WithinMinutes"/> lead to a message. Counted for each log source by itself.</summary>
+    public int Count { get; set; } = 1;
+
+    public int WithinMinutes { get; set; } = 1;
+
+    /// <summary>So long after a message further lines are only counted, and told in one message at the end.</summary>
+    public int CooldownMinutes { get; set; } = 10;
+
+    public ELogAlertSeverity Severity { get; set; }
+
+    /// <summary>Null: off, matches are only kept in the list of matches.</summary>
+    public NotifyConfig? Notify { get; set; }
+
+    public bool Watches(string service, string environment, string source) =>
+        (string.IsNullOrEmpty(Service) || Service == service)
+        && (string.IsNullOrEmpty(Environment) || Environment.Equals(environment, StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrEmpty(Source) || Source == source);
 }
 
 // ---- start
@@ -449,6 +518,9 @@ public sealed class ScriptConfig
     /// <summary>Ask before running.</summary>
     public bool Confirm { get; set; }
 
+    /// <summary>For a run in a screen session: whether "Notify me when it ends" is on at first. It can be changed for each run.</summary>
+    public ENotifyEnd NotifyEnd { get; set; }
+
     public List<ScriptArgConfig> Args { get; set; } = [];
 
     [Secret] public Dictionary<string, string> Env { get; set; } = [];
@@ -479,6 +551,16 @@ public enum EScriptArgType
     /// command line and never stored. Empty: the variable is not set.
     /// </summary>
     Secret,
+}
+
+/// <summary>Whether a message is sent when a run ends.</summary>
+public enum ENotifyEnd
+{
+    Off,
+    On,
+
+    /// <summary>Only when it did not go well.</summary>
+    OnFailure,
 }
 
 /// <summary>

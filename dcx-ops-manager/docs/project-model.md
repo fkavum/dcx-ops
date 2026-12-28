@@ -7,7 +7,7 @@ What a project is made of, where it is stored, and the API that changes it. Code
 
 | File | Holds |
 |---|---|
-| `config/local.config.json` | this PC: projects root, hosts, MySQL targets, S3, ssh, tools, `general` (scripts and repositories of no project), and the list of projects |
+| `config/local.config.json` | this PC: projects root, hosts, MySQL targets, S3, notification channels, ssh, tools, `general` (scripts and repositories of no project), and the list of projects |
 | `config/projects/<id>.json` | the definition of one project; git-ignored |
 | `<folder>/dcx-ops.project.json` | the same, in a repository of the project: it travels with it |
 | `config/backups/` | `local.config.<time>.json`, `project-<id>.<time>.json` (the newest 20 of each); `removed-project-<id>.<time>.json`, `before-conversion-<time>/`, `before-import-<time>/` (never deleted by the app) |
@@ -28,7 +28,7 @@ The list in the main file, in the order of the tabs:
 
 C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brackets; without one it is null or empty.
 
-**ProjectConfig**: `id`, `name` [the id], `description`, `rootPath` (relative to `projectsRoot`), `environments`, `services`, `modes`, `stop`, `scripts`,
+**ProjectConfig**: `id`, `name` [the id], `description`, `rootPath` (relative to `projectsRoot`), `environments`, `services`, `modes`, `stop`, `scripts`, `logAlerts`,
 `databases` (names of `mysqlTargets`), `repos`, `sharedRepos` (folders of repositories listed elsewhere).
 
 **EnvironmentConfig**, key `name`
@@ -40,17 +40,20 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 | `color` | one of `gray red pink grape violet indigo blue cyan teal green lime yellow orange`; empty: by kind (gray, blue, violet, red, grape) |
 | `host` | name of a host. `"local"`, or a host of kind `local`, is this PC. Empty: not known, then no logs or scripts there. For the environment `local` always this PC |
 | `description`, `deployed` [true] | `deployed: false`: endpoints are listed, not checked |
-| `endpoints` | **EndpointConfig**, key `name`: `kind` [`http`] (`http`, `tcp`), `url` (http), `expectedStatus` (http; default any 2xx), `address` (tcp, `host:port`) |
+| `endpoints` | **EndpointConfig**, key `name`: `kind` [`http`] (`http`, `tcp`), `url` (http), `expectedStatus` (http; default any 2xx), `address` (tcp, `host:port`), `notify`, `certificateNotify` (https; without it, as `notify`) |
 
 **ServiceConfig**, key `name`: a runnable part (web, client, game server). A launcher calls it by this name.
 
 | Field | |
 |---|---|
-| `description` | |
+| `description`, `notify` | `notify`: messages when its state on this PC changes |
 | `environments` | **ServiceEnvironmentConfig**, key `environment` (name of an environment): `container`, `ports`, `logSources`. State, start and stop use the one of `local` |
 | `environments[].logSources` | **LogSourceConfig**, key `name`: `type` [`docker`] (`docker`, `file`), `container` (docker; empty: the container of the service there), `path` (file), `newestOnly` [false] |
 | `start` | **ServiceStartConfig**, key `mode` (id of a mode): `kind` [`command`] (`compose`, `command`), `compose`, `command`, `readyPort`, `readySeconds` [60] |
 | `stop` | **ServiceStopConfig**, null = `job`: `kind` (`job`, `composeStop`, `composeDown`, `command`), `compose` (empty: the one of its first compose start), `command`, `freePorts` [false] |
+
+**LogAlertConfig**, key `name` ([logs-services.md](logs-services.md#alerts)): `enabled` [true], `service`, `environment`, `source` (names; empty: all; `source` only with both others), `pattern`, `ignore`, `regex` [false], `matchCase` [false],
+`count` [1], `withinMinutes` [1], `cooldownMinutes` [10], `severity` [`problem`] (`problem`, `info`), `notify`.
 
 **ComposeConfig**: `files` (relative to `workingDirectory`), `projectName`, `service` (empty: all), `envFile`, `profiles`, `build` [false], `workingDirectory` (relative to `rootPath`, the default), `env` (secret).
 
@@ -78,6 +81,7 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 | `host` or `environment` | where it runs; neither: this PC. Not both. In General only `host` |
 | `runner` [`process`] | `process` (a job), `screen` (goes on without the app) |
 | `confirm` [false] | ask before running |
+| `notifyEnd` [`off`] | for `screen`: whether "Notify me when it ends" is on at first; `off`, `on`, `onFailure`. See [scripts.md](scripts.md#notify-me-when-it-ends) |
 | `env` | secret |
 | `args` | **ScriptArgConfig**, key `name`, passed in this order |
 
@@ -91,6 +95,8 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 | `flag` | the argument passed when on | `default` is `"true"` or `"false"` (all values are texts). "Dry run by default" is a flag with default `"true"` |
 | `fixed` | always passed | no field in the form |
 | `secret` | not used | `variable` is the environment variable that gets the value: a legal name, not one of the shell or this app (`PATH`, `BASH…`, `DCX_OPS_…`), and in no other secret or `env` of the script. No `default`: it is never stored. See [scripts.md](scripts.md#secrets) |
+
+**NotifyConfig** (`notify`; not there: off): `enabled` [false], `channels` (names; none: all), see [notifications.md](notifications.md#settings-in-the-config).
 
 **RepoConfig**, key `folder`: `url`, `branch`, `submodules`, see [transfer.md](transfer.md#repositories-and-set-up).
 
@@ -106,7 +112,7 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 
 `*` and `?` may be in any part of a path, `~/` in front. `%DATE%` is today as `yyyyMMdd`, `%DATE:yyyy-MM-dd%` another order: `yyyy`, `yy`, `MM`, `dd` and
 the characters `- _ .` are allowed. The date is that of the machine the log is on. All matching files are followed, with `newestOnly` the most recently
-written one. On this PC new files and the next day's file are picked up either way; on another host only with `newestOnly`.
+written one. New files and the next day's file are picked up either way.
 
 ### The launcher contract
 
@@ -129,18 +135,18 @@ A launcher is a script that can start all services, normally in terminal windows
 |---|---|
 | project `id` | `^[a-z0-9][a-z0-9-]*$` |
 | service `name`, mode `id`, script `id` | `^[A-Za-z0-9][A-Za-z0-9._-]*$` |
-| environment, endpoint, log source, argument `name` | any characters on one line, without `/` and `\` |
+| environment, endpoint, log source, log alert, argument `name` | any characters on one line, without `/` and `\` |
 | repository `folder` | a path below the projects root |
 | names in `env` | `^[A-Za-z_][A-Za-z0-9_]*$` |
 
 Unique within their list; environments whatever the case. An empty or repeated one in a file makes the definition unusable (`state: invalid`).
 
-**A new name is followed**: environment (services, scripts, databases of the project), service (`scripts[].service`), mode (`services[].start`), script (`modes`, `stop`),
-argument (`omitArgs`), repository folder (`sharedRepos` of every project), host (every project, and MySQL targets). A database that another project
+**A new name is followed**: environment (services, scripts, log alerts, databases of the project), service (`scripts[].service`, log alerts), log source (log alerts), mode (`services[].start`), script (`modes`, `stop`),
+argument (`omitArgs`), repository folder (`sharedRepos` of every project), host (every project, and MySQL targets), notification channel (every `notify`). A database that another project
 with an environment of the same name lists too keeps its environment. A new **project id** renames its file in the config folder; earlier jobs and remote
 runs stay under the old id.
 
-**What is in use cannot be removed** (409, `usedBy`): an environment with containers, ports or logs of a service, scripts or databases; a service that scripts name; a
+**What is in use cannot be removed** (409, `usedBy`): an environment with containers, ports or logs of a service, scripts, log alerts or databases; a service that scripts or log alerts name; a log source that a log alert names; a
 mode that services start in; a script that a mode or `stop` runs; a repository in `sharedRepos`; a project whose repositories others share; a host. `local` never.
 
 ## API
@@ -158,7 +164,7 @@ Below `/api`. JSON in camelCase. All answers mask secrets.
 
 | Lists | Below |
 |---|---|
-| `environments`, `services`, `modes`, `scripts`, `repos` | a project (`scripts`, `repos` also `/api/general`) |
+| `environments`, `services`, `modes`, `scripts`, `logAlerts`, `repos` | a project (`scripts`, `repos` also `/api/general`) |
 | `endpoints` | `environments/{name}` |
 | `environments`, `start` | `services/{name}` |
 | `logSources` | `services/{name}/environments/{name}` |

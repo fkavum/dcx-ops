@@ -9,18 +9,67 @@ Sources come from `services[].environments[].logSources` of the project ([projec
 
 | Source | On this PC | On another host |
 |---|---|---|
-| `docker` | `docker logs -f --tail N <container>` | the same over the app's ssh |
-| `file` | `FileFollower` (C#, the same on Mac, Linux and Windows) | `tail -n N -F`, after waiting for a file to exist |
+| `docker` | `docker logs -f -t --tail N <container>` | the same over the app's ssh |
+| `file` | `FileFollower` (C#, the same on Mac, Linux and Windows) | a bash loop that does the same, `LogCommands.RemoteFiles`; looks once a second |
 
 - Paths, wildcards and dates: [project-model.md](project-model.md#dates-in-log-paths).
-- A local file source also picks up new files that match and the next day's file. A remote one does so only with `newestOnly`; otherwise it keeps the files it started with:
-  use the pane's ↻ after midnight.
-- Remote hosts need `bash` and a `ps` that knows `-o ppid= -p`. A remote follower ends itself about 5 seconds after
-  the connection is gone.
+- New files that match, and the next day's file, are picked up everywhere, from their first line. With `newestOnly` only the one written last is followed.
+- Remote hosts need `bash`, `stat`, `tail` and `head`. The command there says something every 15 seconds (behind the sign 30, taken out again by `RemoteOutput.cs`) and ends when nobody listens any more.
+- `-t` puts the time in front of each line of a container. The page takes it off, or shows it ("Times"). It is what "Load older" goes by. For a file the stream holds marks with file and position instead (`FileOutput.cs`).
 - A docker pane ends when its container is removed or replaced: ↻ opens it again.
 
 The button with the four corners, or a double-click on the title, makes any terminal pane fill the window; Esc or the button
 brings it back. The other panes go on underneath. "Whole screen" then also hides the browser.
+
+### Search and filter
+
+Every terminal pane has a search: plain text or an expression (JavaScript's), case, whole words, "12 of 340", Enter and Shift+Enter. It looks at everything that is loaded and marks what is visible.
+Code: `components/terminal`.
+
+| | Log panes (`LogView.ts`) | Jobs, remote runs (`RawView.ts`) |
+|---|---|---|
+| Source of truth | a list of lines, which the terminal only shows | the terminal: progress lines and cursor movements work |
+| Search | as lines come | the same; while there is output, once a second |
+| Only matching lines (with 0 to 30 around), hide them | yes; the log goes on meanwhile | no |
+| Errors, Warnings: ready-made searches | yes | no |
+| Load older, 5000 at a time | yes: earlier lines of the container or file, then the file written before it (a date in the path, or `newestOnly`) | no |
+| Times, Go to | containers | no |
+| Alert… | yes: the search becomes an alert for this log | no |
+
+- With several panes, the field at the top searches all of them; next and previous walk from pane to pane. A pane can be searched by itself afterwards.
+- A log pane keeps about 50,000 rows of 100 characters and drops the oldest, up to 100,000 when older ones were loaded. Lines are cut at 10,000 characters. Of escape sequences only colours stay. A line without an end shows after a moment.
+- "since …" is the time of the first loaded line, when it has one that can be recognised.
+- An expression that would take very long is refused: it is tried on short lines first.
+- A link opens a log at a line: `/projects/<id>/logs?service=&environment=&source=&find=` (`logLink`). It looks up to 60,000 lines back.
+
+### Alerts
+
+Project / Logs / **Alerts** (`logs/alerts`, also under General for all projects): a message when a line matches. Also from a search in a pane, and from **Edit sources**. Stored in
+[`logAlerts`](project-model.md#types) of the project. Code: `Features/Logs/Alerts`, `features/logs/alerts`.
+
+- **What it is about**: one log, all of a service, of an environment, or of the project; sources that are added later too. Each log is counted by itself.
+- **When**: `count` matching lines within `withinMinutes` (1 and 1: every line) send a message with up to 3 lines before and after (those that come within 2 seconds). Then it is silent for `cooldownMinutes` (10); at the
+  end one message says how many more there were, if they were at least `count`, and begins the next silence. So an endless stream is one message in each silence. Times are those of reading, not those in the lines.
+- **Looks for** text or an expression (.NET's), in the line without colours; the first 16 KB of it. Expressions run without going back, so their time only grows with the line. The few that need that (`(?=`, `(?<=`, `\1`) are tried on
+  bad lines when they are saved, and have 100 ms for a line; after 3 times too long the rule is not used on this log any more, and the page says so.
+- **Try** in the form uses the same code on the last 500 lines of a log, or on pasted ones. Only lines of containers have times, so only for them it can tell what `count` would have done.
+- **Matches**: the newest 200 of each rule (150 that led to nothing), at most 20 a minute from one log, masked. A new name takes them along.
+- **Mute** a rule, the project or everything: matches are listed, nothing is sent. After the mute of a rule the next match is told at once. **Pause watching** ends the following itself; what happens meanwhile is not told later.
+
+**Following** (`LogWatcher.cs`, `SourceWatcher.cs`): one follower for each log, however many rules. It begins with what is written from then on.
+
+| Ends | Goes on |
+|---|---|
+| container stopped, removed, replaced | tried after 2, 5, 10, 30 s, then every minute; from the time of the last line (up to 20,000 lines back) |
+| file rotated, new day | at once: position per file; a new file from its first line |
+| ssh lost | when the connection is back, from the last line or byte |
+| app stopped | files: from the saved position, if that was within a day, up to 5 MB back. Containers: from then on |
+
+**One login for each host** (`HostLink.cs`): all watched logs of a host share one ssh connection (`ControlMaster`), and a pane that is opened meanwhile uses it too. Tried again after 5, 15, 30 s, 1, 2 min, then every 5; not at all while the last
+status check says offline (believed for 10 minutes); an hour after a refused login, an untrusted or changed host key. A status check that finds the host online, or "Try again now", ends the wait. sshd allows 10 sessions in one connection
+(`MaxSessions`): further logs make their own. Windows cannot share: there each log has a login, but only after one has worked.
+
+`DCX_OPS_BACKGROUND=off`: nothing is followed. State: `.data/log-alerts/` (`matches.json`, `state.json`).
 
 ### Editing sources
 
@@ -85,6 +134,11 @@ not start. A service with neither a container nor a port runs as long as the pro
 |---|---|
 | `GET /api/logs/groups` | the environments of every project with their sources; asks no host |
 | `POST /api/logs/open` | `{project, service, environment, source, lines}`, answers a tail |
+| `POST /api/logs/older` | `{project, service, environment, source, lines, before?: {stamp?, file?, offset?, have?}}`, answers `{lines, file, offset, atStart}` |
+| `GET /api/logs/alerts` | `{paused, isOff, logs: [state of each watched log], rules: [mute, last match]}` |
+| `GET …/alerts/matches?project=&rule=` | the matches, newest first |
+| `PUT …/alerts/paused`, `PUT …/alerts/mute`, `POST …/alerts/retry` | `{paused}`; `{project, rule, muted, minutes?}`; nothing |
+| `POST …/alerts/try` | `{project, rule: {fields}, lines?}` or with `service, environment, source, last?`; sends and saves nothing |
 | `POST /api/logs/containers` | `{host}`: what `docker ps -a` lists there, for the form. `{problem, containers: [{name, image, status}]}` |
 | `POST /api/logs/test` | is a source there, see [project-model.md](project-model.md#trying-things-out) |
 | `GET /api/services/{project}` | states; `modes` are those a service can be started in by itself |

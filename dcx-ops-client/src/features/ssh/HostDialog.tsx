@@ -2,6 +2,7 @@ import { Button, Group, Modal, Select, SimpleGrid, Stack, TextInput } from '@man
 import { useState, type ChangeEvent } from 'react'
 import type { HostConfig } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
+import { NotifyToggle } from '../../components/NotifyToggle'
 import { useSshChanges, type HostForm, type SshKeyInfo } from './api'
 
 interface HostDialogProps {
@@ -34,6 +35,7 @@ function Form({ host, keys, onSaved, onClose }: Omit<HostDialogProps, 'opened'>)
     key: host?.key ?? '',
     projectsRoot: host?.projectsRoot ?? '',
     description: host?.description ?? '',
+    notify: host?.notify ?? null,
   })
   const change = (part: Partial<HostForm>) => setForm((current) => ({ ...current, ...part }))
   const text = (field: 'name' | 'sshAlias' | 'address' | 'user' | 'projectsRoot' | 'description') => ({
@@ -52,7 +54,7 @@ function Form({ host, keys, onSaved, onClose }: Omit<HostDialogProps, 'opened'>)
         event.preventDefault()
         event.stopPropagation() // it may have been opened from another form
         saveHost.mutate(
-          { original: host?.name, form: { ...form, port: Number(port) || -1 } },
+          { original: host?.name, form: { ...form, port: Number(port) || -1, notify: form.notify ?? { enabled: false } } },
           {
             onSuccess: () => {
               onSaved?.(form.name.trim())
@@ -102,6 +104,7 @@ function Form({ host, keys, onSaved, onClose }: Omit<HostDialogProps, 'opened'>)
           )}
         </SimpleGrid>
         <TextInput label="Description" {...text('description')} />
+        <NotifyToggle label="Notify me when it goes down" value={form.notify} onChange={(notify) => change({ notify })} />
         <ErrorNote error={saveHost.error} />
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose}>

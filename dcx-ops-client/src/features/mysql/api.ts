@@ -55,6 +55,8 @@ export interface DumpDetails {
   schemaOnly: boolean
   partial: boolean
   beforeRestore: boolean
+  /** Made by the schedule of the target. */
+  scheduled: boolean
   tables: string[]
   views: string[]
 }

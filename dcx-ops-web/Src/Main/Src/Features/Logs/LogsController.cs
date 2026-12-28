@@ -1,3 +1,4 @@
+using Main.Core.Config;
 using Main.Core.Streams;
 using Microsoft.AspNetCore.Mvc;
 
@@ -5,7 +6,7 @@ namespace Main.Features.Logs;
 
 [ApiController]
 [Route("api/logs")]
-public sealed class LogsController(LogService logs, LogGroups groups, ContainerList containers) : ControllerBase
+public sealed class LogsController(LogService logs, LogGroups groups, ContainerList containers, LogHistory history, IConfigStore configStore) : ControllerBase
 {
     /// <summary>The log sources of every project by where they run. Asks no host.</summary>
     [HttpGet("groups")]
@@ -14,6 +15,11 @@ public sealed class LogsController(LogService logs, LogGroups groups, ContainerL
     /// <summary>Starts a tail; close it with DELETE /api/tails/{id}.</summary>
     [HttpPost("open")]
     public TailInfo Open(OpenLogRequest request) => logs.Open(request);
+
+    /// <summary>Lines from before those that a pane has. A POST because it may log in to a host.</summary>
+    [HttpPost("older")]
+    public Task<LogPart> GetOlder(OlderRequest request, CancellationToken cancellationToken) =>
+        history.ReadAsync(LogPlace.Find(configStore.Config, request.Project, request.Service, request.Environment, request.Source), request.Before, request.Lines, cancellationToken);
 
     /// <summary>For a form: is the container or the file there. Starts nothing.</summary>
     [HttpPost("test")]

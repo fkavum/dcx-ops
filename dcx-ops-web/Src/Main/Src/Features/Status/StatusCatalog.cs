@@ -1,10 +1,11 @@
 using Main.Core.Config;
+using Main.Features.Mysql;
 using Main.Features.S3;
 
 namespace Main.Features.Status;
 
 /// <summary>Everything in the config that can be checked, in the order it is shown.</summary>
-public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlProbe mysql, LocalProbe local)
+public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlProbe mysql, LocalProbe local, MysqlInspector inspector)
 {
     public IReadOnlyList<StatusCheck> GetChecks()
     {
@@ -15,7 +16,7 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
             ..config.Hosts.Where(host => host.Kind != EHostKind.Local).Select(host => GetHost(config, host)),
             ..config.MysqlTargets.Select(target => GetDatabase(config, target)),
             StatusCheck.For(
-                new StatusItem("s3", EStatusGroup.Storage, "S3", config.S3 == null ? "" : $"{config.S3.Endpoint} · bucket {config.S3.Bucket}")
+                new StatusItem(StatusItem.S3Id, EStatusGroup.Storage, "S3", config.S3 == null ? "" : $"{config.S3.Endpoint} · bucket {config.S3.Bucket}")
                 {
                     // It keeps the dumps, so it belongs to whoever has a database.
                     Projects = config.S3 == null ? [] : config.Projects.Where(project => project.Databases.Count > 0).Select(project => project.Id).ToList(),
@@ -33,17 +34,18 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
         from environment in project.Environments
         from endpoint in environment.Endpoints
         select StatusCheck.For(
-            new StatusItem($"endpoint/{project.Id}/{environment.Name}/{endpoint.Name}", EStatusGroup.Endpoint, endpoint.Name, NetworkProbe.Describe(endpoint))
+            new StatusItem(StatusItem.EndpointId(project.Id, environment.Name, endpoint.Name), EStatusGroup.Endpoint, endpoint.Name, NetworkProbe.Describe(endpoint))
             {
                 Projects = [project.Id],
                 Environment = environment.Name,
+                RunsIn = environment.Name,
             },
             cancellationToken => environment.Deployed
                 ? NetworkProbe.CheckAsync(endpoint, cancellationToken)
                 : Task.FromResult(new StatusResult(EStatusState.NotConfigured, "Not deployed yet, says the config (\"deployed\": false).")));
 
     private StatusCheck GetHost(AppConfig config, HostConfig host) => StatusCheck.For(
-        new StatusItem($"host/{host.Name}", EStatusGroup.Host, host.Name, $"ssh {host.User}@{host.Address}:{host.Port}")
+        new StatusItem(StatusItem.HostId(host.Name), EStatusGroup.Host, host.Name, $"ssh {host.User}@{host.Address}:{host.Port}")
         {
             Projects = config.Projects.Where(project => Uses(config, project, host.Name)).Select(project => project.Id).ToList(),
             Host = host.Name,
@@ -56,10 +58,11 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
         List<ProjectConfig> projects = config.Projects.Where(project => project.Databases.Contains(target.Name)).ToList();
         string place = target.Mode == EMysqlMode.Container ? $"container {target.Container}" : $"{target.Address}:{target.Port}";
         return StatusCheck.For(
-            new StatusItem($"mysql/{target.Name}", EStatusGroup.Database, target.Name, $"SELECT 1 · {place} on {(isLocal ? "this PC" : target.Host)}")
+            new StatusItem(StatusItem.DatabaseId(target.Name), EStatusGroup.Database, target.Name, $"SELECT 1 · {place} on {(isLocal ? "this PC" : target.Host)}")
             {
                 Projects = projects.Select(project => project.Id).ToList(),
                 Host = isLocal ? null : target.Host,
+                RunsIn = inspector.EnvironmentOf(target),
                 ServiceProject = !isLocal || target.Mode != EMysqlMode.Container ? null
                     : projects.Concat(config.Projects).FirstOrDefault(project => project.Services.Any(service => service.Local.Container == target.Container))?.Id,
             },
@@ -67,9 +70,10 @@ public sealed class StatusCatalog(IConfigStore configStore, SshProbe ssh, MysqlP
     }
 
     private StatusCheck GetServices(ProjectConfig project) => new(
-        project.Services.Select(service => new StatusItem($"service/{project.Id}/{service.Name}", EStatusGroup.Service, service.Name, DescribeService(service))
+        project.Services.Select(service => new StatusItem(StatusItem.ServiceId(project.Id, service.Name), EStatusGroup.Service, service.Name, DescribeService(service))
         {
             Projects = [project.Id],
+            RunsIn = EnvironmentConfig.LocalName,
         }).ToList(),
         cancellationToken => local.CheckServicesAsync(project, cancellationToken), IsLocal: true);
 

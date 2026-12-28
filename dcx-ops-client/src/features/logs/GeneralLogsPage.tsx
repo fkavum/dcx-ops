@@ -1,13 +1,23 @@
 import { Anchor, Select } from '@mantine/core'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Route, Routes } from 'react-router-dom'
 import type { GeneralSectionProps } from '../../app/sections'
 import { EmptyState } from '../../components/EmptyState'
 import { Page } from '../../components/Page'
+import AlertsPage from './alerts/AlertsPage'
 import { LogBoard } from './LogBoard'
 
-/** Logs of several projects next to each other. */
 export default function GeneralLogsPage({ config }: GeneralSectionProps) {
+  return (
+    <Routes>
+      <Route path="alerts" element={<AlertsPage config={config} />} />
+      <Route path="*" element={<SeveralLogs config={config} />} />
+    </Routes>
+  )
+}
+
+/** Logs of several projects next to each other. */
+function SeveralLogs({ config }: GeneralSectionProps) {
   const [projectId, setProjectId] = useState<string>()
   const project = config.projects.find(({ id }) => id === projectId) ?? config.projects[0]
   if (!project) {

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Main.Core.Common;
+using Main.Core.Config;
 using Main.Core.Streams;
 
 namespace Main.Features.RemoteSessions;
@@ -10,7 +11,11 @@ namespace Main.Features.RemoteSessions;
 public sealed record SessionLabel(string? Project, string Script, string Title, string CommandLine, DateTime StartedAt);
 
 /// <summary>A run the app started in a screen session, on this or another PC of the user.</summary>
-public sealed record RemoteSession(string Name, SessionLabel Label, ERunState State, int? ExitCode, long LogBytes, string AttachCommand);
+public sealed record RemoteSession(string Name, SessionLabel Label, ERunState State, int? ExitCode, long LogBytes, string AttachCommand)
+{
+    /// <summary>Whether a message is sent when it ends; from <see cref="RunNotices"/>, not from the host.</summary>
+    public ENotifyEnd Notify { get; init; }
+}
 
 /// <summary>A screen session somebody started by hand.</summary>
 public sealed record OtherSession(string Name, bool Attached, string AttachCommand);

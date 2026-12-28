@@ -32,7 +32,7 @@ const emptyArg: Omit<ScriptArgConfig, 'name'> = {
 
 export const emptyScript: ScriptConfig = {
   id: '', name: '', description: null, group: null, service: null, path: '', windowsPath: null, workingDirectory: null, host: null, environment: null,
-  runner: 'process', confirm: false, args: [], env: {},
+  runner: 'process', confirm: false, notifyEnd: 'off', args: [], env: {},
 }
 
 const toArgDraft = ({ choices, choiceLabels, min, max, ...arg }: ScriptArgConfig, was?: string): ArgDraft => ({
@@ -73,7 +73,7 @@ function toArg(arg: ArgDraft) {
 }
 
 /** For the API; the fields of a config, except that an unfinished number is a text. */
-export const toFields = (draft: ScriptDraft) => ({ ...draft, args: draft.args.map(toArg) })
+export const toFields = (draft: ScriptDraft) => ({ ...draft, notifyEnd: draft.runner === 'screen' ? draft.notifyEnd : 'off', args: draft.args.map(toArg) })
 
 /** For the parts of the run page, which show a script of the config. */
 export const toScript = (draft: ScriptDraft) => ({ ...toFields(draft), name: draft.name || draft.id || 'New script' }) as ScriptConfig

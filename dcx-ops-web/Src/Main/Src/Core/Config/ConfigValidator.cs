@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Main.Core.Scheduling;
 
 namespace Main.Core.Config;
 
@@ -18,6 +19,7 @@ public static class ConfigValidator
         // Everything is looked up by these names, so an empty or repeated one is an error, not a warning.
         ProjectValidator.RequireUnique("hosts", config.Hosts.Select(host => host.Name));
         ProjectValidator.RequireUnique("mysqlTargets", config.MysqlTargets.Select(target => target.Name));
+        ProjectValidator.RequireUnique("notifications/channels", config.Notifications?.Channels.Select(channel => channel.Name) ?? []);
         ProjectValidator.RequireUnique("projects", config.Projects.Select(project => project.Id));
 
         if (config.Projects.FirstOrDefault(project => !ProjectValidator.ProjectIdPattern().IsMatch(project.Id)) is { } unusable)
@@ -48,6 +50,33 @@ public static class ConfigValidator
             {
                 warnings.Add($"mysqlTargets/{target.Name}: mode is container but no container is set");
             }
+
+            if (target.Backup?.FindProblem() is { } backupProblem)
+            {
+                warnings.Add($"mysqlTargets/{target.Name}/backup: {backupProblem}");
+            }
+        }
+
+        foreach ((string where, NotifyConfig? notify) in config.Hosts.Select(host => ($"hosts/{host.Name}", host.Notify))
+                     .Concat(config.MysqlTargets.Select(target => ($"mysqlTargets/{target.Name}", target.Notify)))
+                     .Concat(config.MysqlTargets.Select(target => ($"mysqlTargets/{target.Name}/backup", target.Backup?.Notify))).Append(("s3", config.S3?.Notify)))
+        {
+            warnings.AddRange(FindUnknownChannels(config, notify).Select(name => $"{where}/notify: there is no notification channel \"{name}\""));
+        }
+
+        if (ScheduleTimes.FindProblem(config.StatusChecks.Schedule) is { } problem)
+        {
+            warnings.Add($"statusChecks/schedule: {problem}");
+        }
+
+        if (config.Notifications?.Status.FindProblem() is { } rules)
+        {
+            warnings.Add($"notifications/status: {rules} The defaults are used.");
+        }
+
+        if (config.JobHistory.FindProblem() is { } history)
+        {
+            warnings.Add($"jobHistory: {history} The defaults are used.");
         }
 
         DatabaseViewerConfig viewer = config.DatabaseViewer;
@@ -69,6 +98,10 @@ public static class ConfigValidator
             }
         }
     }
+
+    /// <summary>For every "notify": names that are not among the channels of this PC.</summary>
+    public static IEnumerable<string> FindUnknownChannels(AppConfig config, NotifyConfig? notify) =>
+        (notify?.Channels ?? []).Where(name => config.Notifications?.FindChannel(name) == null);
 
     /// <param name="path">What to put in front: "projects/my-app".</param>
     public static IReadOnlyList<string> FindPlaceholders(string json, string path)

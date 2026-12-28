@@ -3,7 +3,7 @@ import { useDebouncedValue } from '@mantine/hooks'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useRefreshJobs } from '../../api/hooks'
-import type { AppConfig, ScriptConfig } from '../../api/types'
+import type { AppConfig, NotifyEnd, ScriptConfig } from '../../api/types'
 import { JobView } from '../jobs/JobView'
 import { scriptHostOf, useRefreshSessions } from '../remote-sessions/api'
 import { RemoteRunView } from '../remote-sessions/RemoteRunView'
@@ -31,11 +31,14 @@ export function ScriptRunner({ config, project, script, editUrl }: ScriptRunnerP
   const [values, setValues] = useState(() => defaultValues(script))
   const [settled] = useDebouncedValue(values, 200)
   const preview = useScriptPreview({ project, script: script.id, args: maskSecrets(script.args, settled) })
+  /** Until it is changed here, as the script says. */
+  const [chosen, setChosen] = useState<NotifyEnd>()
+  const notify = chosen ?? script.notifyEnd
   const refreshJobs = useRefreshJobs()
   const refreshSessions = useRefreshSessions()
 
   async function run() {
-    const result = await runScript(project, script.id, settled)
+    const result = await runScript({ project, script: script.id, args: settled, notify })
     void refreshJobs()
     if (inScreen) void refreshSessions(host)
     setValues((current) => clearSecrets(script.args, current))
@@ -53,6 +56,8 @@ export function ScriptRunner({ config, project, script, editUrl }: ScriptRunnerP
         preview={preview}
         isCurrent={settled === values && preview.isSuccess && !preview.isPlaceholderData}
         onRun={run}
+        notify={notify}
+        onNotify={setChosen}
         panelActions={
           <Button component={Link} to={editUrl} variant="subtle" color="gray">
             Edit

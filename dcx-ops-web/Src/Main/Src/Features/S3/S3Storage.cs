@@ -108,6 +108,20 @@ public sealed class S3Storage(IConfigStore configStore)
             return true;
         });
 
+    /// <summary>A small text object.</summary>
+    public Task<string> ReadTextAsync(string name, int maxLength, CancellationToken cancellationToken) =>
+        UseAsync(async (client, s3) =>
+        {
+            using GetObjectResponse response = await client.GetObjectAsync(s3.Bucket, KeyOf(s3.Prefix, name), cancellationToken);
+            if (response.ContentLength > maxLength)
+            {
+                throw new InvalidOperationException($"{name} is too large to be read: {response.ContentLength} bytes.");
+            }
+
+            using var reader = new StreamReader(response.ResponseStream);
+            return await reader.ReadToEndAsync(cancellationToken);
+        });
+
     /// <param name="folder">With a "/" at the end; nothing else is asked for. The names in the answer begin with it.</param>
     public Task<IReadOnlyList<S3File>> ListAsync(string folder, CancellationToken cancellationToken) =>
         UseAsync(async (client, s3) =>

@@ -547,12 +547,16 @@ public sealed class ProjectEditor(IConfigStore configStore)
             }
 
             Items(root["services"]).SelectMany(service => Items(service["environments"])).ToList().ForEach(item => Replace(item, "environment"));
-            Items(root["scripts"]).ToList().ForEach(script => Replace(script, "environment"));
+            Items(root["scripts"]).Concat(Items(root["logAlerts"])).ToList().ForEach(item => Replace(item, "environment"));
             RenameTargetEnvironment(draft, before, after);
         }
         else if (place.Type == typeof(ServiceConfig))
         {
-            Items(root["scripts"]).ToList().ForEach(script => Replace(script, "service"));
+            Items(root["scripts"]).Concat(Items(root["logAlerts"])).ToList().ForEach(item => Replace(item, "service"));
+        }
+        else if (place.Type == typeof(LogSourceConfig))
+        {
+            AlertsOn(root, place.Keys).ToList().ForEach(rule => Replace(rule, "source"));
         }
         else if (place.Type == typeof(StartModeConfig))
         {
@@ -660,6 +664,7 @@ public sealed class ProjectEditor(IConfigStore configStore)
             }
 
             users.AddRange(Items(root["scripts"]).Where(script => Is(script["environment"], key)).Select(script => $"scripts/{NameOf(script)}"));
+            users.AddRange(Items(root["logAlerts"]).Where(rule => Is(rule["environment"], key)).Select(rule => $"logAlerts/{NameOf(rule)}"));
             HashSet<string> databases = Names(root["databases"]).ToHashSet();
             users.AddRange(Items(ConfigText.GetSection(draft.Files.Main, "mysqlTargets"))
                 .Where(target => databases.Contains(NameOf(target)) && Is(target["environment"], key)).Select(target => $"databases/{NameOf(target)}"));
@@ -667,6 +672,11 @@ public sealed class ProjectEditor(IConfigStore configStore)
         else if (place.Type == typeof(ServiceConfig))
         {
             users.AddRange(Items(root["scripts"]).Where(script => FormMerger.TextOf(script["service"]) == key).Select(script => $"scripts/{NameOf(script)}"));
+            users.AddRange(Items(root["logAlerts"]).Where(rule => FormMerger.TextOf(rule["service"]) == key).Select(rule => $"logAlerts/{NameOf(rule)}"));
+        }
+        else if (place.Type == typeof(LogSourceConfig))
+        {
+            users.AddRange(AlertsOn(root, place.Keys).Select(rule => $"logAlerts/{NameOf(rule)}"));
         }
         else if (place.Type == typeof(StartModeConfig))
         {
@@ -702,6 +712,10 @@ public sealed class ProjectEditor(IConfigStore configStore)
 
         return users;
     }
+
+    /// <summary>The log alerts that name this one log source: services/(service)/environments/(environment)/logSources/(name).</summary>
+    private static IEnumerable<JsonObject> AlertsOn(JsonObject root, IReadOnlyList<string> source) => Items(root["logAlerts"]).Where(rule =>
+        FormMerger.TextOf(rule["service"]) == source[1] && Is(rule["environment"], source[3]) && FormMerger.TextOf(rule["source"]) == source[5]);
 
     /// <summary>The lists of omitted arguments of the modes that run the script of this argument.</summary>
     private static List<JsonArray> OmitListsOf(Draft draft, Place place)

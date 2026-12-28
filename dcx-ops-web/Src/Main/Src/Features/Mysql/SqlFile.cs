@@ -42,7 +42,7 @@ public static partial class SqlFile
     /// <summary>Longer lines (data) are passed on in pieces; every statement of interest is far shorter.</summary>
     private const int MaxLine = 64 * 1024;
 
-    private const string Name = @"(?:`(?<name>[^`]+)`|(?<name>[A-Za-z0-9_$]+))";
+    private const string Name = @"(?:`(?<name>(?:[^`]|``)+)`|(?<name>[A-Za-z0-9_$]+))";
 
     [GeneratedRegex(@"^\s*(?:/\*M?!\d*\s*)?(?:USE\s+(?!(?:INDEX|KEY)\b)|(?:CREATE|DROP|ALTER)\s+(?:/\*!\d*\s*)?(?:DATABASE|SCHEMA)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex DatabaseStatement();
@@ -117,11 +117,11 @@ public static partial class SqlFile
                 }
                 else if (CreateTable().Match(line) is { Success: true } table)
                 {
-                    tables.Add(table.Groups["name"].Value);
+                    tables.Add(NameIn(table));
                 }
                 else if (CreateView().Match(line) is { Success: true } view)
                 {
-                    views.Add(view.Groups["name"].Value);
+                    views.Add(NameIn(view));
                 }
             }, cancellationToken);
         }
@@ -175,6 +175,8 @@ public static partial class SqlFile
             }
         }, cancellationToken);
     }
+
+    private static string NameIn(Match match) => match.Groups["name"].Value.Replace("``", "`");
 
     /// <summary>True for a statement about a database. The name is null when the line has a form that is not understood.</summary>
     private static bool ParseDatabase(string line, bool isWholeLine, out string? database)

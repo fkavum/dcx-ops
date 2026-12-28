@@ -12,7 +12,11 @@ namespace Main.Features.Scripts;
 /// says whether there is one, so the page does not send it before the run.
 /// </param>
 /// <param name="Draft">For the preview and a test run: the fields of a form that is not saved, over those of the script if there is one.</param>
-public sealed record ScriptRequest(string? Project, string? Script, Dictionary<string, string?>? Args, JsonObject? Draft = null);
+public sealed record ScriptRequest(string? Project, string? Script, Dictionary<string, string?>? Args, JsonObject? Draft = null)
+{
+    /// <summary>For a run in a screen session: whether to tell when it ends. Null: as the script says.</summary>
+    public ENotifyEnd? Notify { get; init; }
+}
 
 /// <param name="Problem">Why it cannot run like this. The command is there all the same when only the script file is missing.</param>
 public sealed record ScriptPreview(string CommandLine, string WorkingDirectory, string? Problem)

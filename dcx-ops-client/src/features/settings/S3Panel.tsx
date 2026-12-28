@@ -1,22 +1,18 @@
 import { Alert, Button, Checkbox, Group, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useState, type ChangeEvent } from 'react'
 import type { AppConfig, S3Config } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
+import { NotifyToggle } from '../../components/NotifyToggle'
 import { Panel } from '../../components/Panel'
+import { useScrollToHash } from '../../components/useScrollToHash'
 import { testS3, usePathReport, useSaveS3, type S3Form, type S3TestResult } from './api'
 
 /** The bucket for dumps. Other pages link here with #s3. */
 export function S3Panel({ config }: { config: AppConfig }) {
   const save = useSaveS3()
   const test = useMutation({ mutationFn: testS3 })
-  const panel = useRef<HTMLDivElement>(null)
-  const { hash } = useLocation()
-  const above = usePathReport() // its table pushes this panel down when it arrives
-  useEffect(() => {
-    if (hash === '#s3' && above.isFetched) panel.current?.scrollIntoView()
-  }, [hash, above.isFetched])
+  const panel = useScrollToHash('s3', usePathReport().isFetched) // its table pushes this panel down when it arrives
 
   return (
     <div ref={panel}>
@@ -66,6 +62,7 @@ function Form({ stored, isSaving, isTesting, onChange, onSave, onTest }: FormPro
     secretKey: '',
     prefix: stored?.prefix ?? '',
     forcePathStyle: stored?.forcePathStyle ?? true,
+    notify: stored?.notify ?? null,
   })
   const change = (part: Partial<typeof form>) => {
     setForm((current) => ({ ...current, ...part }))
@@ -84,7 +81,7 @@ function Form({ stored, isSaving, isTesting, onChange, onSave, onTest }: FormPro
     autoComplete: 'new-password',
     placeholder: stored?.[field] ? 'stored; type to replace it' : 'not set',
   })
-  const toSend = (): S3Form => ({ ...form, accessKey: form.accessKey || null, secretKey: form.secretKey || null })
+  const toSend = (): S3Form => ({ ...form, accessKey: form.accessKey || null, secretKey: form.secretKey || null, notify: form.notify ?? { enabled: false } })
 
   return (
     <form
@@ -108,6 +105,7 @@ function Form({ stored, isSaving, isTesting, onChange, onSave, onTest }: FormPro
           checked={form.forcePathStyle}
           onChange={(event) => change({ forcePathStyle: event.currentTarget.checked })}
         />
+        <NotifyToggle label="Notify me when it goes down" value={form.notify} onChange={(notify) => change({ notify })} />
         <Group gap="xs">
           <Button type="submit" loading={isSaving}>
             Save

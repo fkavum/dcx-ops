@@ -9,7 +9,7 @@ namespace Main.Features.RemoteSessions;
 /// The bash programs that run on a host. They are sent through the input of "bash -s", so no text passes a second shell and
 /// nothing shows up in the host's process list. Everything about a run is in one folder on the host, ~/.dcx-ops/runs/&lt;session&gt;:
 /// info (JSON), run.sh, screenrc, output.log, pid, and at the end "exit" (the exit code) or "stopped".
-/// The host is the only place that knows; the app stores nothing, so it finds its runs again after a restart.
+/// The host is the only place that knows; the app stores only whose end it shall tell (<see cref="RunNotices"/>), and finds its runs again after a restart.
 /// </summary>
 public static partial class SessionScripts
 {
@@ -114,6 +114,35 @@ public static partial class SessionScripts
           [ -f "$run/exit" ] && echo "@exit $(cat "$run/exit")"
         done
         exit 0
+        """;
+
+    // The sessions are listed before the files are read: a script writes its exit code first, and then its session ends.
+    // The log goes as base64, so nothing in it can look like an answer of this program.
+    private const string CheckTemplate = """
+        echo "@check"
+        echo "@now $(date +%s)"
+        command -v screen > /dev/null || { echo "The program screen is not there." >&2; exit 1; }
+        screens="$(screen -ls)"
+        time_of() { stat -c %Y "$1" 2> /dev/null || stat -f %m "$1" 2> /dev/null; }
+        for name in __NAMES__; do
+          run="$HOME/.dcx-ops/runs/$name"
+          echo "@run $name"
+          [ -d "$run" ] || { echo "@gone"; continue; }
+          bytes=400
+          if [ -f "$run/exit" ]; then
+            echo "@exit $(cat "$run/exit")"
+            echo "@end $(time_of "$run/exit")"
+          fi
+          [ -f "$run/stopped" ] && echo "@stopped"
+          if printf '%s\n' "$screens" | grep "[.]$name[[:space:]]" | grep -qv "(Dead"; then echo "@alive"; else bytes=16384; fi
+          [ -f "$run/exit" ] && bytes=16384
+          echo "@info $(cat "$run/info")"
+          echo "@start $(time_of "$run/info")"
+          echo "@log $(time_of "$run/output.log")"
+          [ "$(($(wc -c < "$run/output.log")))" -gt "$bytes" ] && echo "@cut"
+          echo "@tail $(tail -c "$bytes" "$run/output.log" | base64 | tr -d '\n')"
+        done
+        echo "@done"
         """;
 
     // Copies the log piece by piece instead of using "tail -f": that would have to be killed at the end, possibly before it
@@ -284,6 +313,9 @@ public static partial class SessionScripts
 
     /// <summary>Output for <see cref="SessionListParser"/>.</summary>
     public static string List() => Fill(ListTemplate);
+
+    /// <summary>State and last output of certain runs, for <see cref="RunCheck.ParseAll"/>.</summary>
+    public static string Check(IEnumerable<string> names) => Fill(CheckTemplate, ("__NAMES__", string.Join(' ', names.Select(QuoteName))));
 
     /// <summary>Prints the log, goes on until the run has ended, and ends with its exit code.</summary>
     /// <param name="maxBytes">How much of what is already there; 0 = everything.</param>

@@ -26,8 +26,8 @@ One JSON file, plain text, readable only by you when the app writes it.
 | `ssh.keys`, `ssh.defaultKey` | `name`, `privateKey`, `publicKey` of every key of the app; the default in effect |
 | `ssh.knownHosts` | the trusted host keys |
 | `ssh.alias` | `name`, `withCopy`, `shells` of the terminal alias; null without one |
-| `omitted` | what was left out: `sshKeys`, `s3`; only then |
-| `empty` | `s3` when that PC had none, so that it is not taken for left out |
+| `omitted` | what was left out: `sshKeys`, `s3`, `notifications`; only then |
+| `empty` | `s3` and `notifications` when that PC had none, so that they are not taken for left out |
 
 ### Leaving parts out
 
@@ -35,8 +35,9 @@ One JSON file, plain text, readable only by you when the app writes it.
 |---|---|---|
 | Without SSH keys | `ssh.keys`: every private and public key | hosts with the names of the keys they use, `ssh.defaultKey` (a name), trusted host keys (public keys of the servers), the alias |
 | Without S3 settings | the whole `config.s3` | dumps are never in an export |
+| Without notification settings | the whole `config.notifications`: channels with their tokens | every `notify`, with the names of the channels it chose; mutes and the list of sent messages are never in an export |
 
-It applies to the written file, the download and Copy / Show JSON alike. When another value of the config or of a project holds one of these keys, e.g. the
+It applies to the written file, the download and Copy / Show JSON alike. When another value of the config or of a project holds one of these keys or tokens, e.g. the
 environment of a script that uploads, that value becomes `CHANGE_ME` and the dialog lists the place. Not looked for elsewhere: endpoint,
 region, bucket and prefix, which are ordinary words and addresses, and S3 keys shorter than 8 characters.
 
@@ -58,7 +59,7 @@ Windows line ends, a byte order mark and spaces around the text do no harm: the 
 damaged or cut off text is refused with its line and column, never with what stands there. The limit is 20 million characters for a text and 20 MB for a
 path (`ImportService.MaxLength`, the same number in `ImportSourcePanel.tsx`); the request itself may have 50 MB, because quotes and line breaks double in it.
 
-### A file without keys or S3
+### A file without keys, S3 or notifications
 
 Left out, missing and `null` are the same: that part of this PC is not touched. It is the exception to "replaced as a whole".
 
@@ -67,6 +68,7 @@ Left out, missing and `null` are the same: that part of this PC is not touched. 
 | `ssh.keys` | its keys, its `ssh` section (folder, default key) and its trusted host keys stay; trusted keys of hosts it does not know are added. "Keep" and the folder for the keys are not asked for then |
 | `ssh.knownHosts` | its trusted host keys stay |
 | `config.s3` | its S3 settings stay |
+| `config.notifications` | its channels stay; so also with a file from before there were any |
 
 Hosts are imported in any case. One whose key is not here is listed under "Left to do", on Hosts / SSH its key "does not exist", and the status says so; the ssh config
 is valid meanwhile. Add a key with that name, or choose another one for the host. On a PC without any key the default key of the
@@ -93,6 +95,7 @@ What is made to fit this PC:
 |---|---|
 | Projects root | what this PC has, else the same place below the home folder |
 | `ssh.dir` | as exported when it starts with `~`; an absolute one becomes this PC's |
+| Backup schedules | arrive **switched off**, and "Left to do" names them; one that is on here already for the very same target stays on |
 | `tools` | a program path is taken over only when it exists here; this PC's own entries stay |
 | `\` in relative paths | becomes `/` on macOS and Linux (`windowsPath` stays) |
 | Other absolute paths | stay, and are listed to be checked |

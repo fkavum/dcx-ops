@@ -65,7 +65,8 @@ public sealed record ExportKeyRequest(string? Folder, bool IncludePrivate, bool 
 public sealed record ExportKeyResult(IReadOnlyList<string> Files);
 
 /// <summary>A host of the app config. Empty fields are left out of the file and mean the default.</summary>
+/// <param name="Notify">Null: stays as it is stored. To switch it off, send one that is not enabled.</param>
 public sealed record HostForm(
-    string? Name, EHostKind Kind, string? SshAlias, string? Address, int Port, string? User, string? Key, string? ProjectsRoot, string? Description);
+    string? Name, EHostKind Kind, string? SshAlias, string? Address, int Port, string? User, string? Key, string? ProjectsRoot, string? Description, NotifyConfig? Notify = null);
 
 public sealed record TrustRequest(IReadOnlyList<string> Fingerprints);

@@ -3,7 +3,9 @@ using Main.Core.Config;
 using Main.Core.Processes;
 using Main.Core.Streams;
 using Main.Features.Logs;
+using System.Text.RegularExpressions;
 using Main.Features.Ssh;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Main.Tests;
 
@@ -21,17 +23,18 @@ public sealed class LogsTests : IDisposable
         ProcessSpec spec = LogCommands.LocalDocker("my-web", 200);
 
         Assert.Equal("docker", spec.Program);
-        Assert.Equal(["logs", "-f", "--tail", "200", "my-web"], spec.Args);
+        Assert.Equal(["logs", "-f", "-t", "--tail", "200", "my-web"], spec.Args);
     }
 
     [Fact]
     public void Remote_QuotesWhatComesFromTheConfig()
     {
-        string docker = LogCommands.Remote(new LogSourceConfig { Type = ELogSourceType.Docker, Container = "a'; rm -rf /" }, "a'; rm -rf /", NoRoot, 50);
-        Assert.EndsWith(@"exec docker logs -f --tail 50 'a'\''; rm -rf /'", docker);
+        string docker = LogCommands.RemoteDocker("a'; rm -rf /", 50);
+        Assert.Contains(@"docker logs -f -t --tail 50 'a'\''; rm -rf /' 2>&1", docker);
 
-        string file = LogCommands.Remote(new LogSourceConfig { Type = ELogSourceType.File, Path = "/var/log/my app/*%DATE%.log" }, null, NoRoot, 50);
-        Assert.EndsWith("exec tail -n 50 -F '/var/log/my app/'*$(date +%Y%m%d)'.log'", file);
+        string file = LogCommands.RemoteFiles("/var/log/my app/*%DATE%.log", false, 50, [new FilePosition("/x/it's", 7, "1")]);
+        Assert.Contains("list=$(st '/var/log/my app/'*$(date +%Y%m%d)'.log' 2>/dev/null)", file);
+        Assert.Contains(@"f[0]='/x/it'\''s'; o[0]=7; i[0]='1';", file);
     }
 
     [Theory]
@@ -68,20 +71,20 @@ public sealed class LogsTests : IDisposable
         Assert.Equal([("local", null), ("far", "far")], project.Environments.Select(environment => (environment.Name, environment.Host)));
         LogService logs = NewLogs();
 
-        TailRequest file = logs.BuildTail(project, service, project.Environments[0], service.Local.LogSources[0], 10);
+        TailRequest file = logs.BuildTail(new LogPlace(project, service, project.Environments[0], service.Local.LogSources[0]), 10);
         Assert.NotNull(file.Body);
         Assert.Null(file.Pipeline);
 
-        ProcessSpec remote = Assert.Single(logs.BuildTail(project, service, project.Environments[1], service.In("far")!.LogSources[0], 10).Pipeline!.Stages);
-        Assert.Equal("ssh", remote.Program);
-        Assert.Contains("far", remote.Args);
-        Assert.Contains("docker logs -f --tail 10", remote.Args[^1]);
+        TailRequest remote = logs.BuildTail(new LogPlace(project, service, project.Environments[1], service.In("far")!.LogSources[0]), 10);
+        Assert.NotNull(remote.Body);
+        Assert.Equal("on far: docker logs -f --tail 10 web-1", remote.CommandLine);
 
-        Assert.Throws<ApiException>(() => logs.BuildTail(project, service, project.Environments[0], service.Local.LogSources[1], 10));
+        Assert.Throws<ApiException>(() => logs.BuildTail(new LogPlace(project, service, project.Environments[0], service.Local.LogSources[1]), 10));
         Assert.Throws<ApiException>(() => logs.Open(new OpenLogRequest("p", "web", null, "nope")));
     }
 
-    private LogService NewLogs() => new(_app.Config, new TailService(_app.Runner), _app.Tools, new SshCommandBuilder(_app.Config), _app.Runner);
+    private LogService NewLogs() => new(_app.Config, new TailService(_app.Runner), _app.Tools, new SshCommandBuilder(_app.Config), _app.Runner,
+        new HostLinks(_app.Config, new SshCommandBuilder(_app.Config), _app.Runner, new NoStatus(), TimeProvider.System, NullLogger<HostLinks>.Instance));
 
     [Fact]
     public void Groups_AreTheEnvironments_AndShowWhatIsMissing()
@@ -136,9 +139,9 @@ public sealed class LogsTests : IDisposable
         // Same host, same source name: the container is that of the service there.
         ProjectConfig project = _app.Config.Current.Config.Projects[0];
         ServiceConfig web = project.Services[0];
-        Assert.Contains("web-here", NewLogs().BuildTail(project, web, project.FindEnvironment("here")!, web.In("here")!.LogSources[0], 5).Pipeline!.Stages[0].Args);
+        Assert.Contains("web-here", NewLogs().BuildTail(new LogPlace(project, web, project.FindEnvironment("here")!, web.In("here")!.LogSources[0]), 5).CommandLine);
         _app.WriteConfig(File.ReadAllText(_app.Paths.ConfigFile).Replace(_app.PathOf("no-ssh-here"), _app.FakeSshDir()));
-        Assert.Contains("web-test", NewLogs().BuildTail(project, web, project.FindEnvironment("test")!, web.In("test")!.LogSources[0], 5).Pipeline!.Stages[0].Args[^1]);
+        Assert.Contains("web-test", NewLogs().BuildTail(new LogPlace(project, web, project.FindEnvironment("test")!, web.In("test")!.LogSources[0]), 5).CommandLine);
     }
 
     [Fact]
@@ -176,8 +179,8 @@ public sealed class LogsTests : IDisposable
 
         CapturedResult look = await _app.Runner.CaptureAsync(TestApp.Bash(LogCommands.RemoteLook(source, null, NoRoot, 2)), TimeSpan.FromSeconds(10));
         Assert.Equal($"@file {old}\n@file {young}\n2\n3\n", look.StdOut);
-        CapturedResult follow = await _app.Runner.CaptureAsync(TestApp.Bash("bash -c \"$1\" & sleep 2; kill $!; wait", LogCommands.Remote(source, null, NoRoot, 1)), TimeSpan.FromSeconds(20));
-        Assert.Contains("b.log <==\n3\n", follow.StdOut);
+        CapturedResult follow = await _app.Runner.CaptureAsync(TestApp.Bash("bash -c \"$1\" & sleep 2; kill $!; wait", LogCommands.RemoteFiles(source.Path, true, 1)), TimeSpan.FromSeconds(20));
+        Assert.Matches($"\u001ep 4 0 \\d+ {Regex.Escape(young)}\n\u001ef 4 2 \\d+ {Regex.Escape(young)}\n3\n", follow.StdOut);
         Assert.DoesNotContain("ancient", follow.StdOut);
     }
 
@@ -210,17 +213,20 @@ public sealed class LogsTests : IDisposable
     [Fact]
     public async Task RemoteFollower_EndsWhenItsSessionIsGone()
     {
-        // The outer shell plays the ssh session: it dies and leaves the follower without its parent.
+        // As over ssh: the one who reads is gone, and the follower only notices when it writes the next time. That is after 15 seconds.
         string log = _app.PathOf("quiet.log");
         File.WriteAllText(log, "hello\n");
-        string command = LogCommands.Remote(new LogSourceConfig { Type = ELogSourceType.File, Path = log }, null, NoRoot, 10);
         CapturedResult result = await _app.Runner.CaptureAsync(
-            TestApp.Bash("""bash -c "$1; exit" >"$2" 2>&1 & echo $!; sleep 1""", command, _app.PathOf("out")), TimeSpan.FromSeconds(10));
-        int pid = int.Parse(result.StdOut);
+            TestApp.Bash("""bash -c 'echo $$; eval "$1"' x "$1" 2>/dev/null | head -n 4""", LogCommands.RemoteFiles(log, false, 10)), TimeSpan.FromSeconds(30));
+        string[] lines = result.StdOut.Split('\n');
+        Assert.Equal("hello", lines[3]);
+        int pid = int.Parse(lines[0]);
+        for (int i = 0; i < 100 && IsAlive(); i++)
+        {
+            await Task.Delay(200);
+        }
 
-        Assert.Equal("hello\n", File.ReadAllText(_app.PathOf("out")));
-        Assert.True(IsAlive());
-        await TestApp.WaitUntilAsync(() => !IsAlive());
+        Assert.False(IsAlive());
 
         bool IsAlive() => _app.Runner.CaptureAsync(TestApp.Bash("kill -0 $1", pid.ToString()), TimeSpan.FromSeconds(5)).GetAwaiter().GetResult().Succeeded;
     }

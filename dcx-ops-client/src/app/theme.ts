@@ -1,4 +1,4 @@
-import { ActionIcon, Autocomplete, Badge, Button, Checkbox, createTheme, MultiSelect, Select, Switch, Table, Textarea, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Autocomplete, Badge, Button, Checkbox, createTheme, MultiSelect, NumberInput, Select, Switch, Table, Textarea, TextInput, Tooltip } from '@mantine/core'
 
 // Density lives here, so pages use plain Mantine components without repeating sizes.
 export const theme = createTheme({
@@ -13,6 +13,7 @@ export const theme = createTheme({
     Button: Button.extend({ defaultProps: { size: 'xs' } }),
     Checkbox: Checkbox.extend({ defaultProps: { size: 'xs' } }),
     MultiSelect: MultiSelect.extend({ defaultProps: { size: 'xs' } }),
+    NumberInput: NumberInput.extend({ defaultProps: { size: 'xs' } }),
     Select: Select.extend({ defaultProps: { size: 'xs' } }),
     Switch: Switch.extend({ defaultProps: { size: 'xs' } }),
     Table: Table.extend({ defaultProps: { verticalSpacing: 6, fz: 'sm' } }),

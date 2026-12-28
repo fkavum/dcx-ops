@@ -1,6 +1,47 @@
 // Twins of the backend's core types (Src/Core and the Jobs feature). A feature's own types live in its folder.
 // Missing values arrive as null. Times are ISO strings in UTC.
 
+// ---- used in several places of the config: Core/Config/ScheduleConfig.cs, NotificationsConfig.cs ----
+
+export type Weekday = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday'
+
+/** When something is done by itself. Times are "HH:mm" of this PC. Edit it with components/ScheduleEditor. */
+export interface ScheduleConfig {
+  kind: 'interval' | 'daily' | 'weekly'
+  /** For an interval; hours and minutes are added. */
+  hours?: number
+  minutes?: number
+  time?: string
+  days?: Weekday[]
+}
+
+/** When the status checks lead to a message. */
+export interface StatusRulesConfig {
+  /** Failed checks in a row before something counts as down. */
+  failures: number
+  /** 0: no reminders. */
+  reminderHours: number
+  certificateDays: number[]
+}
+
+/** "notify" of anything that can send messages; null: off. Edit it with components/NotifyToggle. */
+export interface NotifyConfig {
+  enabled: boolean
+  /** Names of channels; none: all that are on. */
+  channels?: string[]
+}
+
+export interface NotificationChannelConfig {
+  name: string
+  type: 'telegram' | 'discord'
+  enabled: boolean
+  /** Masked. */
+  botToken: string | null
+  chatId: string | null
+  /** Masked. */
+  webhookUrl: string | null
+}
+
 // ---- config: Core/Config/AppConfig.cs; fields are documented there and in config/example.config.json ----
 
 export type HostKind = 'local' | 'remote' | 'git'
@@ -19,6 +60,7 @@ export interface HostConfig {
   key: string | null
   /** The projects folder on that host. */
   projectsRoot: string | null
+  notify: NotifyConfig | null
 }
 
 // ---- projects: Core/Config/ProjectConfig.cs; dcx-ops-manager/docs/project-model.md ----
@@ -32,6 +74,27 @@ export interface LogSourceConfig {
   path: string | null
   /** Only the most recently written of the files that match. */
   newestOnly: boolean
+}
+
+/** A message when a line of a log matches; edited with features/logs/alerts/AlertDialog. */
+export interface LogAlertConfig {
+  name: string
+  enabled: boolean
+  /** Null: all. */
+  service: string | null
+  environment: string | null
+  /** Only with service and environment. */
+  source: string | null
+  pattern: string
+  /** "pattern" and "ignore" are regular expressions, of .NET. */
+  regex: boolean
+  matchCase: boolean
+  ignore: string | null
+  count: number
+  withinMinutes: number
+  cooldownMinutes: number
+  severity: 'problem' | 'info'
+  notify: NotifyConfig | null
 }
 
 export interface ServiceEnvironmentConfig {
@@ -88,6 +151,7 @@ export interface ServiceConfig {
   start: ServiceStartConfig[]
   /** Null: end its job, or stop its container. */
   stop: ServiceStopConfig | null
+  notify: NotifyConfig | null
 }
 
 export interface LauncherConfig {
@@ -141,6 +205,9 @@ export interface ScriptArgConfig {
   variable: string | null
 }
 
+/** "onFailure": only when it did not go well. */
+export type NotifyEnd = 'off' | 'on' | 'onFailure'
+
 export interface ScriptConfig {
   id: string
   name: string
@@ -157,6 +224,8 @@ export interface ScriptConfig {
   environment: string | null
   runner: 'process' | 'screen'
   confirm: boolean
+  /** For "screen": what "Notify me when it ends" is at first. */
+  notifyEnd: NotifyEnd
   args: ScriptArgConfig[]
   /** Values are masked. */
   env: Record<string, string>
@@ -171,6 +240,7 @@ export interface ProjectConfig {
   modes: StartModeConfig[]
   stop: ProjectStopConfig | null
   scripts: ScriptConfig[]
+  logAlerts: LogAlertConfig[]
   /** Names of mysqlTargets. */
   databases: string[]
   /** "local" is always there. */
@@ -196,6 +266,9 @@ export interface EndpointConfig {
   url: string | null
   address: string | null
   expectedStatus: number | null
+  notify: NotifyConfig | null
+  /** Before its certificate ends; null: as "notify". */
+  certificateNotify: NotifyConfig | null
 }
 
 export interface EnvironmentConfig {
@@ -226,6 +299,35 @@ export interface MysqlTargetConfig {
   /** First folder of its dumps; empty: from the container or the address. */
   server: string | null
   protected: boolean
+  notify: NotifyConfig | null
+  /** Null: no schedule. */
+  backup: BackupConfig | null
+}
+
+/** Core/Config/BackupConfig.cs. Edit it with features/mysql/backups/BackupDialog. */
+export interface BackupConfig {
+  enabled: boolean
+  schedule: ScheduleConfig
+  /** None: the target's own one. */
+  databases?: string[]
+  /** All on the server; databases does not count then. */
+  allDatabases: boolean
+  upload: boolean
+  /** Also when it is uploaded. */
+  keepLocal: boolean
+  // A backup stays when any of these keeps it; without any, all stay.
+  keepLast?: number
+  keepDays?: number
+  keepWeeks?: number
+  keepMonths?: number
+  /** The rules are also about dumps made by hand. */
+  includeManual: boolean
+  notify?: NotifyConfig
+  notifySuccess: boolean
+  /** None: 3. */
+  notifyAfterSkips?: number
+  /** None: twice the time between two runs. */
+  overdueHours?: number
 }
 
 export interface S3Config {
@@ -238,6 +340,7 @@ export interface S3Config {
   secretKey: string | null
   prefix: string
   forcePathStyle: boolean
+  notify: NotifyConfig | null
 }
 
 export interface AppConfig {
@@ -250,6 +353,10 @@ export interface AppConfig {
   mysqlTargets: MysqlTargetConfig[]
   databaseViewer: { pageSize: number; maxRows: number; timeoutSeconds: number }
   s3: S3Config | null
+  /** Null: nothing was set up yet. */
+  notifications: { channels: NotificationChannelConfig[]; status: StatusRulesConfig } | null
+  statusChecks: { schedule: ScheduleConfig }
+  jobHistory: { days: number; maxJobs: number; maxMegabytes: number }
   ssh: { dir: string; defaultKey: string | null }
   tools: Record<string, string>
 }

@@ -10,7 +10,9 @@ import { Panel } from '../../components/Panel'
 import { ReposPanel } from '../repos/ReposPanel'
 import { ImportPage } from '../transfer/ImportPage'
 import { TransferPanel } from '../transfer/TransferPanel'
+import { ChannelsPanel } from './ChannelsPanel'
 import { ConversionPanel } from './ConversionPanel'
+import { JobHistoryPanel } from './JobHistoryPanel'
 import { ProjectsRootPanel } from './ProjectsRootPanel'
 import { S3Panel } from './S3Panel'
 
@@ -69,7 +71,7 @@ function Settings({ config }: GeneralSectionProps) {
         <Stack gap="xs">
           <Text fz="sm">
             {config.hosts.length} hosts, {config.projects.length} projects, {config.mysqlTargets.length} databases,{' '}
-            {config.s3 ? `S3 bucket ${config.s3.bucket}` : 'no S3 storage'}. The projects root and S3 are set below, hosts and keys on{' '}
+            {config.s3 ? `S3 bucket ${config.s3.bucket}` : 'no S3 storage'}. The projects root, S3 and notifications are set below, hosts and keys on{' '}
             <Anchor component={Link} to="/general/hosts" inherit>
               Hosts / SSH
             </Anchor>
@@ -100,6 +102,8 @@ function Settings({ config }: GeneralSectionProps) {
       <ProjectsRootPanel config={config} />
       <ReposPanel config={config} />
       <S3Panel config={config} />
+      <ChannelsPanel config={config} />
+      <JobHistoryPanel />
 
       <Panel
         flush

@@ -7,6 +7,7 @@ using Main.Features.Jobs;
 using Main.Features.RemoteSessions;
 using Main.Features.Scripts;
 using Main.Features.Ssh;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Main.Tests;
 
@@ -218,5 +219,5 @@ public sealed class ScriptTests : IDisposable
     }
 
     private RemoteSessionService Sessions() =>
-        new(new SshCommandBuilder(_app.Config), _app.Runner, new TailService(_app.Runner), _app.Jobs, _app.Config);
+        new(new SshCommandBuilder(_app.Config), _app.Runner, new TailService(_app.Runner), _app.Jobs, _app.Config, new RunNotices(_app.Paths, NullLogger<RunNotices>.Instance));
 }

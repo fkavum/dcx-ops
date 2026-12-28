@@ -25,7 +25,7 @@ function defaultName() {
 }
 
 function ExportForm({ onClose }: { onClose: () => void }) {
-  const [options, setOptions] = useState<ExportOptions>({ withoutSshKeys: false, withoutS3: false })
+  const [options, setOptions] = useState<ExportOptions>({ withoutSshKeys: false, withoutS3: false, withoutNotifications: false })
   const summary = useExportSummary(options)
   const [folder, setFolder] = useState('~/Desktop')
   const [fileName, setFileName] = useState(defaultName)
@@ -90,6 +90,12 @@ function ExportForm({ onClose }: { onClose: () => void }) {
           description="Endpoint, region, bucket, prefix, path style, access key and secret key are not in the file."
           checked={options.withoutS3}
           onChange={(event) => choose({ withoutS3: event.currentTarget.checked })}
+        />
+        <Switch
+          label="Without notification settings"
+          description="The Telegram and Discord channels, with their tokens, are not in the file. What sends messages stays as it is."
+          checked={options.withoutNotifications}
+          onChange={(event) => choose({ withoutNotifications: event.currentTarget.checked })}
         />
         {summary.data && <Contents summary={summary.data} />}
         <Group gap="xs">

@@ -8,6 +8,7 @@ import { StateBadge } from '../../components/StateBadge'
 import { TerminalPane } from '../../components/TerminalPane'
 import { CopyAttachCommand } from './CopyAttachCommand'
 import { InputBar } from './InputBar'
+import { RunNotifyField } from './RunNotify'
 import { StopSessionDialog } from './StopSessionDialog'
 import { followSession, hostLabel, useRefreshSessions, useSessions } from './api'
 
@@ -61,8 +62,9 @@ export function RemoteRunView({ host, session }: { host: string; session: string
         <Group gap="xs" wrap="nowrap">
           {run && !isFinished(run.state) && (
             <>
+              <RunNotifyField host={host} run={run} />
               <CopyAttachCommand command={run.attachCommand} />
-              <Button color="red" variant="light" onClick={() => setStopping(true)}>
+              <Button color="red" variant="light" style={{ flexShrink: 0 }} onClick={() => setStopping(true)}>
                 Stop run
               </Button>
             </>

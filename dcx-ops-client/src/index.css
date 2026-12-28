@@ -112,19 +112,138 @@ body,
   user-select: none; /* a double-click fills the window */
 }
 
-.terminal-find {
-  width: 150px;
+.terminal-search {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
-/* Several panes next to each other: the title matters more. Enter and shift-Enter still go through the matches. */
-@container (max-width: 680px) {
-  .terminal-find {
-    width: 80px;
+.terminal-find {
+  width: 210px;
+}
+
+.terminal-switches {
+  display: flex;
+  gap: 1px;
+}
+
+.terminal-switches button {
+  min-width: 22px;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: var(--mantine-color-dimmed);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 10px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.terminal-switches button:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.terminal-switches button[aria-pressed='true'] {
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-color-white);
+}
+
+.terminal-count {
+  min-width: 62px;
+  padding: 0 4px;
+  color: var(--mantine-color-dimmed);
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* The second line of a log pane. */
+.terminal-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.terminal-filter {
+  width: 142px;
+}
+
+.terminal-context {
+  width: 68px;
+}
+
+.terminal-loaded {
+  flex: 1 1 90px;
+  min-width: 0;
+  text-align: right;
+}
+
+.terminal-goto {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+/* Several panes next to each other: the title matters more, and the log more than its tools. */
+@container (max-width: 760px) {
+  .terminal-tools .terminal-find {
+    width: 160px;
   }
 
-  .terminal-find-step {
-    display: none;
+  .terminal-tools .terminal-count {
+    min-width: 44px;
   }
+
+  .terminal-tools .terminal-filter {
+    width: 118px;
+  }
+}
+
+@container (max-width: 680px) {
+  .terminal-bar {
+    flex-wrap: wrap;
+  }
+
+  .terminal-bar .terminal-search {
+    order: 1;
+    flex: 1 0 100%;
+  }
+
+  .terminal-bar .terminal-find {
+    flex: 1;
+  }
+}
+
+.rule-trial {
+  padding: 8px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.rule-trial-lines {
+  max-height: 220px;
+  margin-top: 6px;
+  overflow: auto;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.rule-trial-lines .ignored {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.rule-trial-lines mark {
+  border-radius: 2px;
+  background: var(--mantine-color-yellow-light);
+  color: inherit;
+  font-weight: 600;
 }
 
 .terminal-screen {
@@ -162,6 +281,12 @@ body,
   to {
     opacity: 0.3;
   }
+}
+
+/* What a link from the list of messages leads to. */
+.status-marked {
+  padding-left: 8px;
+  border-left: 3px solid var(--mantine-primary-color-filled);
 }
 
 .status-chip {

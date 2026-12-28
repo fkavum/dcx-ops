@@ -1,10 +1,11 @@
 import { Badge, Button, Code, Group, Text } from '@mantine/core'
 import { useState, type ReactNode } from 'react'
-import type { AppConfig, ScriptConfig } from '../../api/types'
+import type { AppConfig, NotifyEnd, ScriptConfig } from '../../api/types'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ErrorNote } from '../../components/ErrorNote'
 import { Panel } from '../../components/Panel'
 import { hostLabel, scriptHostOf } from '../remote-sessions/api'
+import { NotifyEndField } from '../remote-sessions/NotifyEndField'
 import { ArgFields } from './ArgFields'
 import type { ArgValues, ScriptPreview } from './api'
 
@@ -18,6 +19,9 @@ interface ScriptFormProps {
   /** The preview is about these values: never run something other than the command on screen. */
   isCurrent: boolean
   onRun: () => Promise<void>
+  /** Whether to tell when the run ends. Only asked for a run in screen; a job has a switch while it runs. */
+  notify: NotifyEnd
+  onNotify: (value: NotifyEnd) => void
   /** "Run" when it is not given. */
   runLabel?: string
   /** Why it cannot be run, when that is not in the preview. */
@@ -27,7 +31,7 @@ interface ScriptFormProps {
 }
 
 /** The form a script is run with: its arguments, the exact command, and a question first where the script wants one. */
-export function ScriptForm({ config, project, script, values, onChange, preview, isCurrent, onRun, runLabel = 'Run', blocked, panelActions, children }: ScriptFormProps) {
+export function ScriptForm({ config, project, script, values, onChange, preview, isCurrent, onRun, notify, onNotify, runLabel = 'Run', blocked, panelActions, children }: ScriptFormProps) {
   const host = scriptHostOf(config, project, script)
   const inScreen = script.runner === 'screen'
   const problem = preview.data?.problem ?? blocked
@@ -93,6 +97,7 @@ export function ScriptForm({ config, project, script, values, onChange, preview,
               </Text>
             </div>
           )}
+          {inScreen && <NotifyEndField value={notify} onChange={onNotify} />}
           <Group gap="xs">
             <Button type="submit" disabled={!isCurrent || !!problem} loading={starting} color={script.confirm ? 'red' : undefined}>
               {script.confirm ? `${runLabel}…` : runLabel}

@@ -5,7 +5,9 @@ import type { AppConfig, MysqlTargetConfig } from '../../api/types'
 import { findEnvironment } from '../../components/environments'
 import { ErrorNote } from '../../components/ErrorNote'
 import { ContainerField } from '../logs/edit/ContainerField'
-import { serverNameOf, testTarget, useTargetChanges, type TargetForm } from './api'
+import { serverNameOf, testTarget, useBucket, useTargetChanges, useTargets, type TargetForm } from './api'
+import { useBackups } from './backups/api'
+import { BackupDialog } from './backups/BackupDialog'
 
 export type TargetStart = Partial<Pick<TargetForm, 'projects' | 'environment' | 'host'>>
 
@@ -29,6 +31,10 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
   const { save } = useTargetChanges()
   const test = useMutation({ mutationFn: testTarget })
   const isProduction = (name: string, projects: string[]) => findEnvironment(config, name, projects)?.kind === 'production'
+  const [scheduling, setScheduling] = useState(false)
+  const info = useTargets().data?.find(({ name }) => name === target?.name)
+  const bucket = useBucket().data
+  const backups = useBackups().data?.targets.find((item) => item.target === target?.name)
   const [port, setPort] = useState(String(target?.port ?? 3306))
   const [form, setForm] = useState({
     name: target?.name ?? usualName(config, start),
@@ -65,7 +71,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
   const group = form.environment || implied
 
   return (
-    <Modal opened onClose={onClose} title={target ? `Edit ${target.name}` : 'Add a database target'} size="lg" centered>
+    <Modal opened onClose={onClose} closeOnEscape={!scheduling} title={target ? `Edit ${target.name}` : 'Add a database target'} size="lg" centered>
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -133,6 +139,17 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
               This is a {group} database, and without the lock a dump can be restored over it.
             </Text>
           )}
+          <Group gap="xs">
+            <Text fz="sm">Scheduled backups:</Text>
+            <Text fz="sm" c="dimmed" flex={1}>
+              {!target ? 'can be set up once the target is saved' : !backups?.backup ? 'none' : `${backups.scheduleText}${backups.backup.enabled ? '' : ' (off)'}`}
+            </Text>
+            {target && info && (
+              <Button size="compact-xs" variant="default" onClick={() => setScheduling(true)}>
+                {backups?.backup ? 'Change…' : 'Set up…'}
+              </Button>
+            )}
+          </Group>
           <ErrorNote error={save.error ?? test.error} />
           {test.data && (
             <Alert color={test.data.every(({ ok }) => ok) ? 'teal' : 'red'} py="xs" role="status">
@@ -162,6 +179,8 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
           </Group>
         </Stack>
       </form>
+      {/* Outside of the form: it has one of its own. */}
+      {scheduling && target && info && <BackupDialog target={target} info={info} bucket={bucket} onClose={() => setScheduling(false)} />}
     </Modal>
   )
 }

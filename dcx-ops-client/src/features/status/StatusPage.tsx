@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { GeneralSectionProps } from '../../app/sections'
 import { Panel } from '../../components/Panel'
 import { useStatus, type StatusEntry, type StatusGroup } from './api'
+import { NotifyMenu } from './NotifyMenu'
 import { countOnline, groupsOfProject } from './states'
 import { StatusChip } from './StatusChip'
 import { StatusDashboard } from './StatusDashboard'
@@ -51,6 +52,7 @@ function ProjectMatrix({ projects, entries }: { projects: GeneralSectionProps['c
             {keys.map((key) => (
               <Table.Th key={key}>{titles.get(key)}</Table.Th>
             ))}
+            <Table.Th ta="right">Notify</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -69,6 +71,9 @@ function ProjectMatrix({ projects, entries }: { projects: GeneralSectionProps['c
                   </Table.Td>
                 )
               })}
+              <Table.Td ta="right">
+                <NotifyMenu entries={groups.flatMap((group) => group.entries)} what={project.name} />
+              </Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>

@@ -40,7 +40,7 @@ public sealed class ProcessRunner(IToolResolver tools) : IProcessRunner
 
     public IOpenProgram Open(ProcessSpec spec) => new OpenProgram(Start(spec), spec);
 
-    private async Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter stdOut, IOutputWriter stdErr, CancellationToken cancellationToken)
+    public async Task<int> RunAsync(ProcessPipeline pipeline, IOutputWriter stdOut, IOutputWriter stdErr, CancellationToken cancellationToken)
     {
         if (pipeline.Stages.Count == 0)
         {

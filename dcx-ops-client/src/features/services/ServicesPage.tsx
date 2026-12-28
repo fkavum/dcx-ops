@@ -12,6 +12,7 @@ import { PaneGrid } from '../../components/PaneGrid'
 import { Panel } from '../../components/Panel'
 import { TerminalPane } from '../../components/TerminalPane'
 import { addOpenLog } from '../logs/selection'
+import { NotifyBell } from '../status/NotifyBell'
 import { useServices, useStart, type ServiceStatus } from './api'
 import ServicesEditor, { NoServices } from './edit/ServicesEditor'
 import { inSentence, modesOf, stopScript } from './scripts'
@@ -104,7 +105,7 @@ function Services({ project }: ProjectSectionProps) {
     {
       key: 'actions',
       align: 'right',
-      width: 240,
+      width: 270,
       render: (service) => (
         <Group gap={4} justify="flex-end" wrap="nowrap">
           {project.services.find(({ name }) => name === service.name)?.environments.some(({ logSources }) => logSources.length > 0) ? (
@@ -131,6 +132,7 @@ function Services({ project }: ProjectSectionProps) {
               Stop
             </Button>
           )}
+          <NotifyBell id={`service/${project.id}/${service.name}`} title={service.name} projects={[project.id]} />
           <Button component={Link} to={`edit/${encodeURIComponent(service.name)}`} size="compact-xs" variant="subtle" color="gray" aria-label={`Edit ${service.name}`}>
             Edit
           </Button>

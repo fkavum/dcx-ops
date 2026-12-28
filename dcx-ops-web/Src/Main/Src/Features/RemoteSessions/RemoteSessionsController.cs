@@ -1,3 +1,4 @@
+using Main.Core.Config;
 using Main.Core.Streams;
 using Microsoft.AspNetCore.Mvc;
 
@@ -5,6 +6,8 @@ namespace Main.Features.RemoteSessions;
 
 /// <param name="Host">Empty = this PC.</param>
 public sealed record SessionRequest(string? Host, string Session, bool FromStart = false);
+
+public sealed record SessionNotifyRequest(string? Host, string Session, ENotifyEnd Notify);
 
 public sealed record RemoveSessionsRequest(string? Host, List<string> Sessions);
 
@@ -34,6 +37,10 @@ public sealed class RemoteSessionsController(RemoteSessionService sessions) : Co
 
     [HttpPost("follow")]
     public TailInfo Follow(SessionRequest request) => sessions.Follow(request.Host, request.Session, request.FromStart);
+
+    /// <summary>Whether a message is sent when it ends.</summary>
+    [HttpPut("notify")]
+    public Task SetNotify(SessionNotifyRequest request, CancellationToken cancellationToken) => sessions.SetNotifyAsync(request.Host, request.Session, request.Notify, cancellationToken);
 
     [HttpPost("stop")]
     public Task Stop(SessionRequest request) => sessions.StopAsync(request.Host, request.Session);

@@ -1,7 +1,7 @@
-# MySQL: viewer, dumps, S3
+# MySQL: viewer, dumps, scheduled backups, S3
 
 General / Databases shows every target and dump, a project's Databases tab only its own. Code: backend `Features/Mysql` (the viewer
-in `Viewer/`) and `Features/S3`, client `features/mysql` (`viewer/`).
+in `Viewer/`, schedules in `Backups/`) and `Features/S3`, client `features/mysql` (`viewer/`, `backups/`).
 
 ## Targets
 
@@ -112,10 +112,68 @@ MySQL 5.7.20 and newer; tested with 8.0. Not MariaDB, which has other names for 
 - Chosen tables: routines and events are left out.
 - The job fails and leaves no file when any stage fails, or when the `-- Dump completed` line is missing at the end.
 - A consistent snapshot needs InnoDB; MyISAM tables may change during the dump.
-- Nothing deletes old dumps.
+- Dumps made by hand stay until you delete them. Those of a schedule follow its rules, see [below](#scheduled-backups).
 
 A `.sql` or `.sql.gz` copied into `.data/dumps/<any folder>/` shows up in General / Databases and can be restored. So do dumps of earlier versions
 (`<target>/<database>_<local time>.sql.gz`): they are not moved. Only what is in `mysql/<server>/<database>/` can go to S3.
+
+## Scheduled backups
+
+`mysqlTargets[].backup`, set up in the **Backups** column of General / Databases or in the form of the target: when, which databases, where to, what is kept, messages. Each
+database is a file of its own. They are only made while DCX Ops is running.
+
+### A run
+
+1. A run that was missed while the app was off starts a minute after the app, once. One by hand starts at once.
+2. One after the other for targets on the same server; other servers do not wait. At most 12 hours.
+3. The check of the status pages. **Host offline: skipped**, and tried again at the next time; so is a `direct` target with an address elsewhere where nothing answers. Everything
+   else (stopped container, refused login) is tried, and fails with its reason.
+4. A dump job for each database, the same as by hand. It fails and leaves no file also when it holds fewer tables and views than the server has.
+5. Upload, then the bucket is asked for size and checksum. Only then is the file on this PC deleted, unless it is to stay. If the upload fails, it stays.
+6. When **every** database went well: what the rules do not keep is removed, in a job of its own (`mysql-cleanup`) that lists each file.
+7. The result: on the page, in Background tasks, and as a message.
+
+### What is kept
+
+| Field | Keeps |
+|---|---|
+| `keepLast` | the newest N |
+| `keepDays` | those of the last N times 24 hours |
+| `keepWeeks` | the last one of each week, for N weeks; this week counts, weeks begin on Monday |
+| `keepMonths` | the last one of each month, for N months |
+
+A backup stays when **any** rule keeps it; without a rule all stay. The rules count per database, and for this PC and the bucket each on its own. The form shows what they would delete, now and
+after the next backup. Never removed:
+
+- the newest one, and what the run has just made;
+- anything, when a database, the dump or the upload failed;
+- a file that does not prove by its name **and** its details (`.json`) that this target made it by schedule: same server, database, environment and target, size as in the details. So not the dumps of
+  another environment or target in the same folder, not those from before a restore, and not a file somebody put there;
+- dumps made by hand. `includeManual` puts the complete ones of the same target under the rules;
+- backups of a database that is not (or no longer) part of the schedule;
+- a backup dated in the future. It does not count either;
+- anything in the bucket, when it does not list what was just uploaded, or its clock is more than an hour away from that of this PC;
+- a file that another job is using, until the next time.
+
+A schedule that does not upload leaves the bucket alone. A target that is renamed keeps its old backups (`formerNames`); with another server or environment they are not its own any more.
+On this PC only, there is no second clock to compare with: when the clock jumps ahead, `keepDays` removes too much, but never the newest.
+
+### Messages, and backups that do not happen
+
+The "Backups" column says whether a failed backup is told. The bell next to the state is something else: whether the database can be reached ([notifications.md](notifications.md#messages-about-the-status)).
+
+- **Problem**: a run failed (said once in 20 hours while it goes on), it was skipped 3 times in a row (`notifyAfterSkips`), old backups could not be removed, or there was no good backup for too
+  long (`overdueHours`, else twice the longest time between two runs). Too long also means that the app was not running: it is noticed at the next start.
+- **Works again**: after any of these, with the next good run. `notifySuccess`: after each good run.
+- The time counts from the last good one, but not from before the schedule was switched on or changed. A run cancelled by hand sends nothing.
+- Kept in `.data/backups/state.json`.
+
+### Can it be restored?
+
+**More / Test restore…** at a dump, never by itself: a MySQL container of the same version is started on this PC without a network, the dump goes into it, all tables and views of the file must be there and
+readable, the rows are counted, and the container is removed (it ends by itself after 2 hours, should the app die). It does not compare with the source, which has changed since; Compare does that for two targets.
+
+A case it finds: a trigger that a program created together with other statements in one go is stored with the `;` behind it, and `mysqldump` then writes something that `mysql` refuses. Create the trigger again, on its own.
 
 ## Restore
 
@@ -157,7 +215,7 @@ the details are uploaded too, and the sha256 is stored with the object.
 
 ## API
 
-Below `/api/mysql`. Starting something returns the `JobInfo`; kinds `mysql-dump`, `mysql-restore`, `s3-upload`, `s3-download`.
+Below `/api/mysql`. Starting something returns the `JobInfo`; kinds `mysql-dump`, `mysql-restore`, `mysql-restore-test`, `mysql-cleanup`, `s3-upload`, `s3-download`.
 
 | Call | Notes |
 |---|---|
@@ -172,5 +230,11 @@ Below `/api/mysql`. Starting something returns the `JobInfo`; kinds `mysql-dump`
 | `GET dumps`, `DELETE dumps?file=` | this PC |
 | `GET bucket`, `GET bucket/dumps`, `DELETE bucket/dumps?file=` | S3 |
 | `POST bucket/upload`, `POST bucket/download` | `{file}` |
+| `GET backups` | schedule, last run, next run of every target |
+| `PUT backups/{target}`, `DELETE backups/{target}`, `PUT backups/{target}/enabled` | the schedule; removes no files |
+| `POST backups/{target}/run` | now, also while it is off |
+| `POST backups/preview` | `{target, backup}`: rules in words and what they would remove; changes nothing |
+| `GET backups/files` | which dumps are of a schedule, and which go next |
+| `POST backups/restore-test` | `{source, file}` |
 
 Jobs on the same server and database run one after the other.

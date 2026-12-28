@@ -18,6 +18,15 @@ export function useOpenLogs(scope: string) {
   return useLocalStorage<LogRef[]>({ key: storageKey(scope), defaultValue: [], getInitialValueInEffect: false })
 }
 
+/** The Logs page of the project with this log open, at a line when it is still there. */
+export function logLink({ project, service, environment, source }: LogRef, line?: string) {
+  const query = new URLSearchParams({ service, environment, source })
+  // What was masked or cut out of the line is not in the log like this, so the longest part between counts.
+  const part = line?.split(/\*{6,}|…/).reduce((longest, next) => (next.length > longest.length ? next : longest), '').trim().slice(0, 200)
+  if (part) query.set('find', part)
+  return `/projects/${project}/logs?${query}`
+}
+
 /** Makes the project's Logs page show this source too when it is opened next. */
 export function addOpenLog(ref: LogRef) {
   const key = storageKey(ref.project)

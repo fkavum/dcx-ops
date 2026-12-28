@@ -161,9 +161,26 @@
       "name": "Mobile build",
       "host": "build-box", // runs there; "path" is relative to that host's projectsRoot
       "runner": "screen", // process (default, ends with the app) | screen (detached, survives app and connection)
+      "notifyEnd": "on", // "Notify me when it ends" is on at first: off (default) | on | onFailure; only for screen
       "path": "my-app/tools/mobile-build.sh"
     },
     { "id": "clear-cache", "name": "Clear the cache", "environment": "prod", "confirm": true, "path": "/srv/my-app/clear-cache.sh" } // on the host of that environment
+  ],
+
+  // A message when a line of a log matches. Followed while DCX Ops runs, also with no page open.
+  "logAlerts": [
+    {
+      "name": "Errors", // headline of the message
+      "service": "web", // empty: all services; the same for "environment"; "source": one log, needs both
+      "environment": "prod",
+      "pattern": "\\b(error|exception)\\b", // plain text without "regex"
+      "regex": true,
+      "ignore": "health check", // lines with this do not count
+      "count": 3, // so many lines (default 1) …
+      "withinMinutes": 5, // … within so many minutes (default 1)
+      "cooldownMinutes": 30, // then only counted for so long, and told in one message (default 10)
+      "notify": { "enabled": true } // or with "channels": ["Phone"]; without it matches are only listed
+    }
   ],
 
   "databases": ["my-app-local", "my-app-prod"], // names from mysqlTargets of the main config

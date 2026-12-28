@@ -11,6 +11,9 @@ public sealed class JobService(AppPaths paths, IProcessRunner runner, ILogger<Jo
     private const string InfoFile = "job.json";
     internal const string OutputFile = "output.log";
 
+    /// <summary>Ending of a folder that is being deleted. One that is left over is deleted later, and never read.</summary>
+    internal const string RemovedEnding = ".removed";
+
     private readonly ConcurrentDictionary<string, Job> _jobs = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _queues = new();
     private volatile bool _stopping;
@@ -77,6 +80,39 @@ public sealed class JobService(AppPaths paths, IProcessRunner runner, ILogger<Jo
         return job.Info;
     }
 
+    /// <summary>Takes a job that has ended out of the history, with its files.</summary>
+    /// <returns>False: it is not there, has not ended, or its files are in use.</returns>
+    internal bool Remove(string id)
+    {
+        if (!_jobs.TryGetValue(id, out Job? job) || !job.Info.State.IsFinished())
+        {
+            return false;
+        }
+
+        string removed = job.Directory + RemovedEnding;
+        try
+        {
+            // First another name, which works for all of it or not at all: a job never loses only a part of its files.
+            if (Directory.Exists(job.Directory))
+            {
+                Directory.Move(job.Directory, removed);
+            }
+
+            _jobs.TryRemove(id, out _);
+            if (Directory.Exists(removed))
+            {
+                Directory.Delete(removed, recursive: true);
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("The files of job {Id} cannot be deleted: {Message}", id, e.Message);
+            return !_jobs.ContainsKey(id);
+        }
+    }
+
     /// <summary>The raw stored output, for downloading.</summary>
     public string? GetOutputPath(string id) => _jobs.TryGetValue(id, out Job? job) ? Path.Combine(job.Directory, OutputFile) : null;
 
@@ -86,7 +122,7 @@ public sealed class JobService(AppPaths paths, IProcessRunner runner, ILogger<Jo
     public Task StartAsync(CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(paths.JobsDir);
-        foreach (string directory in Directory.EnumerateDirectories(paths.JobsDir))
+        foreach (string directory in Directory.EnumerateDirectories(paths.JobsDir).Where(directory => !directory.EndsWith(RemovedEnding, StringComparison.Ordinal)))
         {
             try
             {

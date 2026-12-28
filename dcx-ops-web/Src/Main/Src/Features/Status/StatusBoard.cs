@@ -7,9 +7,12 @@ namespace Main.Features.Status;
 /// Runs checks in the background and keeps the last answer of each. Every check runs on its own, so one that waits for a
 /// dead host holds up nothing else.
 /// </summary>
-public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, TimeSpan? limit = null) : IDisposable
+public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, TimeSpan? limit = null, StatusMonitor? monitor = null) : IDisposable
 {
     private const int LocalMaxAgeSeconds = 10;
+
+    /// <summary>A round leaves out what somebody has just checked by hand.</summary>
+    private const int JustCheckedSeconds = 20;
 
     /// <summary>The probes have shorter limits of their own; this one is for what they did not think of.</summary>
     private readonly TimeSpan _limit = limit ?? TimeSpan.FromSeconds(20);
@@ -18,6 +21,7 @@ public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, Time
     private readonly ConcurrentDictionary<string, (StatusItem Item, StatusResult Result)> _results = new();
     private readonly ConcurrentDictionary<string, Task> _running = new();
     private readonly CancellationTokenSource _stop = new();
+    private int _open;
 
     public IReadOnlyList<StatusEntry> GetAll() =>
         getChecks().SelectMany(check => check.Items.Select(item => new StatusEntry(item, _running.ContainsKey(KeyOf(check)), FindResult(item)))).ToList();
@@ -25,7 +29,7 @@ public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, Time
     /// <summary>Returns at once; <see cref="GetAll"/> shows the answers as they come. What is being checked already is not started twice.</summary>
     public IReadOnlyList<StatusEntry> Check(CheckRequest request)
     {
-        foreach (StatusCheck check in getChecks().Where(check => check.Items.Any(IsWanted) && !IsFresh(check, request.MaxAgeSeconds)))
+        foreach (StatusCheck check in getChecks().Where(check => (check.IsLocal || !request.FromPage || check.Items.Any(item => FindResult(item) == null)) && check.Items.Any(IsWanted) && !IsFresh(check, request.MaxAgeSeconds)))
         {
             Start(check);
         }
@@ -36,7 +40,20 @@ public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, Time
             (request.Ids == null || request.Ids.Contains(item.Id)) && (request.Project == null || item.Projects.Contains(request.Project));
     }
 
-    /// <summary>For tests: until nothing is being checked.</summary>
+    /// <summary>Checks everything, as far as the automatic checks may, and waits for it.</summary>
+    /// <returns>What came out, in a few words.</returns>
+    public async Task<string> RunRoundAsync(CancellationToken cancellationToken)
+    {
+        Check(new CheckRequest(MaxAgeSeconds: JustCheckedSeconds));
+        await WaitAsync().WaitAsync(cancellationToken);
+        List<StatusEntry> entries = GetAll().Where(entry => entry.Result is { State: not EStatusState.NotConfigured }).ToList();
+        List<string> parts = new[] { EStatusState.Online, EStatusState.Degraded, EStatusState.Offline, EStatusState.Unknown }
+            .Select(state => (Name: state.ToString().ToLowerInvariant(), Count: entries.Count(entry => entry.Result!.State == state)))
+            .Where(item => item.Count > 0).Select(item => $"{item.Count} {item.Name}").ToList();
+        return parts.Count == 0 ? "Nothing to check" : string.Join(", ", parts);
+    }
+
+    /// <summary>Until nothing is being checked.</summary>
     public Task WaitAsync() => Task.WhenAll(_running.Values);
 
     public void Dispose()
@@ -62,6 +79,7 @@ public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, Time
         var done = new TaskCompletionSource();
         if (_running.TryAdd(key, done.Task))
         {
+            Interlocked.Increment(ref _open);
             CancellationToken stop = _stop.Token;
             _ = Task.Run(async () =>
             {
@@ -69,6 +87,15 @@ public sealed class StatusBoard(Func<IReadOnlyList<StatusCheck>> getChecks, Time
                 for (int i = 0; i < check.Items.Count; i++)
                 {
                     _results[check.Items[i].Id] = (check.Items[i], results[i]);
+                    if (!stop.IsCancellationRequested)
+                    {
+                        monitor?.Observe(check.Items[i], results[i]);
+                    }
+                }
+
+                if (Interlocked.Decrement(ref _open) == 0 && !stop.IsCancellationRequested)
+                {
+                    monitor?.Settle();
                 }
 
                 _running.TryRemove(key, out _);

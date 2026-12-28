@@ -8,14 +8,19 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DataTable, type Column } from '../../components/DataTable'
 import { EnvironmentTag } from '../../components/EnvironmentTag'
 import { findEnvironment, sortEnvironments } from '../../components/environments'
+import { ErrorNote } from '../../components/ErrorNote'
 import { formatTime } from '../../components/format'
 import { Panel } from '../../components/Panel'
 import { stateOf, useCheck, type StatusEntry } from '../status/api'
+import { NotifyBell } from '../status/NotifyBell'
 import { formatAge, worstState } from '../status/states'
 import { StatusDot } from '../status/StatusDot'
 import { StatusReason } from '../status/StatusReason'
 import { useNow } from '../status/useNow'
-import { useTargetChanges, type TargetInfo } from './api'
+import { useBucket, useTargetChanges, type TargetInfo } from './api'
+import { useBackupChanges, useBackups } from './backups/api'
+import { BackupCell } from './backups/BackupCell'
+import { BackupDialog } from './backups/BackupDialog'
 import { isBlocked, statusIdOf, useTargetChecks, useTargetStates } from './state'
 import { TargetDialog, type TargetStart } from './TargetDialog'
 import { TargetState } from './TargetState'
@@ -46,6 +51,18 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
   const closeForm = () => {
     setEditing(undefined)
     if (linked) setParams({}, { replace: true })
+  }
+  const backups = useBackups()
+  const bucket = useBucket().data
+  const { run } = useBackupChanges()
+  // The list of background tasks links to a schedule with ?backup=.
+  const [scheduling, setScheduling] = useState<string>()
+  const linkedSchedule = targets.find(({ name }) => name === params.get('backup'))?.name
+  const scheduled = targets.find(({ name }) => name === (linkedSchedule ?? scheduling))
+  const scheduledConfig = config.mysqlTargets.find(({ name }) => name === scheduled?.name)
+  const closeSchedule = () => {
+    setScheduling(undefined)
+    if (linkedSchedule) setParams({}, { replace: true })
   }
   const stateOfTarget = useTargetStates()
   const check = useCheck()
@@ -117,6 +134,12 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
               >
                 ↻
               </ActionIcon>
+              <NotifyBell
+                id={statusIdOf(target.name)}
+                title={`Database ${target.name}`}
+                projects={target.projects}
+                note="About the database itself. Whether you are told about its backups is set in the column “Backups”."
+              />
             </Group>
             {result && result.state !== 'online' && (
               <StatusReason message={result.message} problem={result.problem} item={entry.item} databases={base} size="xs">
@@ -136,8 +159,35 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
         )
       },
     },
-    { key: 'database', title: 'Database', width: 110, render: (target) => target.database },
-    { key: 'where', title: 'Where', width: 180, render: (target) => target.where },
+    {
+      key: 'database',
+      title: 'Database',
+      width: 170,
+      render: (target) => (
+        <>
+          {target.database}
+          <Text c="dimmed" fz="xs">
+            {target.where}
+          </Text>
+        </>
+      ),
+    },
+    {
+      key: 'backups',
+      title: 'Backups',
+      width: 210,
+      render: ({ name }) => (
+        <BackupCell
+          info={backups.data?.targets.find((info) => info.target === name)}
+          isOff={backups.data?.isOff ?? false}
+          now={now}
+          base={base}
+          isStarting={run.isPending && run.variables === name}
+          onEdit={() => setScheduling(name)}
+          onRun={() => run.mutate(name)}
+        />
+      ),
+    },
     !project && {
       key: 'project',
       title: 'Project',
@@ -185,6 +235,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
             </Menu.Target>
             <Menu.Dropdown>
               <Menu.Item onClick={() => setEditing({ name: target.name })}>Edit…</Menu.Item>
+              <Menu.Item onClick={() => setScheduling(target.name)}>Scheduled backups…</Menu.Item>
               <Menu.Item color="red" onClick={() => setRemoving(target)}>
                 Remove…
               </Menu.Item>
@@ -220,6 +271,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
         </>
       }
     >
+      <ErrorNote error={backups.error ?? run.error} />
       {groups.length === 0 && (
         <Text c="dimmed" fz="sm" p="sm">
           No databases here yet. Add the first one.
@@ -262,6 +314,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
           onClose={closeForm}
         />
       )}
+      {scheduled && scheduledConfig && <BackupDialog key={scheduled.name} target={scheduledConfig} info={scheduled} bucket={bucket} onClose={closeSchedule} />}
       <ConfirmDialog
         opened={!!removing}
         title={`Remove ${removing?.name}`}
@@ -270,7 +323,7 @@ export function TargetsPanel({ config, project, base, targets, onDump, onRestore
         onClose={() => setRemoving(undefined)}
         onConfirm={() => remove.mutateAsync(removing!.name)}
       >
-        The target is taken out of the config, also from its projects. The database itself and its dumps stay as they are.
+        The target is taken out of the config, also from its projects, and its backup schedule ends. The database itself and its dumps stay as they are.
       </ConfirmDialog>
     </Panel>
   )

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useProjectForm } from '../../api/projectForm'
 import { useRefreshJobs } from '../../api/hooks'
-import type { AppConfig, ScriptConfig } from '../../api/types'
+import type { AppConfig, NotifyEnd, ScriptConfig } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
 import { FolderField } from '../../components/FolderField'
 import { Page } from '../../components/Page'
@@ -16,6 +16,7 @@ import { VariablesField } from '../../components/VariablesField'
 import { JobView } from '../jobs/JobView'
 import { toId } from '../projects/api'
 import { hostLabel, scriptHostOf, useRefreshSessions } from '../remote-sessions/api'
+import { NotifyEndField } from '../remote-sessions/NotifyEndField'
 import { RemoteRunView } from '../remote-sessions/RemoteRunView'
 import { defaultValue, groupOf, maskSecrets, testRunScript, useScriptFolder, useScriptPreview, type ScriptRequest } from './api'
 import { ArgumentCard } from './ArgumentCard'
@@ -78,12 +79,15 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
   const preview = useScriptPreview(settled, !!draft.path.trim())
   const isCurrent = requestText === settledText && preview.isSuccess && !preview.isPlaceholderData
 
+  /** For the test run; until it is changed there, as the definition says. */
+  const [chosen, setChosen] = useState<NotifyEnd>()
+  const notify = chosen ?? draft.notifyEnd
   const [run, setRun] = useState<{ host: string; session: string | null; jobId: string }>()
   const refreshJobs = useRefreshJobs()
   const refreshSessions = useRefreshSessions()
 
   async function testRun() {
-    const { job, session } = await testRunScript({ ...settled, args: named })
+    const { job, session } = await testRunScript({ ...settled, args: named, notify })
     const secrets = draft.args.filter(({ type }) => type === 'secret').map(({ key }) => key)
     setEntered((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !secrets.includes(key))))
     void refreshJobs()
@@ -204,6 +208,17 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
                 <Panel title="File and place">
                   <Stack gap="sm">
                     <WhereItRuns config={config} project={project} script={script} onChange={form.set} error={form.errorOf('host') ?? form.errorOf('environment')} />
+                    {draft.runner === 'screen' && (
+                      <NotifyEndField
+                        label="“Notify me when it ends” is on at first"
+                        description="Can be changed for each run"
+                        value={draft.notifyEnd}
+                        onChange={(notifyEnd) => {
+                          form.set({ notifyEnd })
+                          setChosen(undefined)
+                        }}
+                      />
+                    )}
                     {host ? (
                       <TextInput
                         label={`Script file on ${hostLabel(host)}`}
@@ -374,6 +389,8 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
               preview={draft.path.trim() ? preview : { error: null }}
               isCurrent={isCurrent && canSave}
               onRun={testRun}
+              notify={notify}
+              onNotify={setChosen}
               runLabel="Test run"
               blocked={draft.path.trim() ? undefined : 'Choose the script file first.'}
             >
