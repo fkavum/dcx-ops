@@ -5,7 +5,7 @@ From a shell script with options to a form, without opening a config file. Refer
 The example, `my-app/tools/publish.sh`:
 
 ```
-publish.sh --version V [--channel beta|stable] [--only NAME,NAME] [--retries N] [--dry-run] [--yes]
+publish.sh --version V [--channel beta|stable] [--kind dev|prod] [--only NAME,NAME] [--machine NAME] [--retries N] [--dry-run] [--yes]
 ```
 
 ## 1. Begin
@@ -36,11 +36,14 @@ Inside `screen` the log of a run stays on the host, in `~/.dcx-ops/runs/<project
 |---|---|---|
 | `--version V` | Text | written as `--version value`; required; help "e.g. 1.2.0" |
 | `--channel` | Choice | `beta` shown as "Testers", `stable` shown as "Everybody"; default `beta` |
+| `--kind` | Choice | several scripts have the same dropdown: define it once under `lists` in the file of the project, then choose it at "Choices from". See [scripts.md](scripts.md#lists-a-dropdown-for-several-scripts) |
 | `--only` | Choice | the names; "Takes several values", joined by a comma |
+| `--machine NAME` | Host | the hosts of General / Hosts / SSH by themselves; "Only remote ones" leaves out this PC |
 | `--retries N` | Number | at least 0, at most 10; default 3 |
 | `--dry-run` | Switch | on by default. There is a button for it under Safety |
 | `--yes` | Always passed | no field |
 | `$PUBLISH_TOKEN` | Secret | a masked field, given as an environment variable. Never stored: every run asks for it |
+| `$DEPLOY_KEY` | Secret | "Several lines": a larger field that also reads a file, for a private key |
 
 `--name=value` is one argument and `--name value` two: take what the script reads. For anything unusual type the format yourself; `{value}` stands for what is entered.
 

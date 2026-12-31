@@ -207,6 +207,7 @@ public sealed class FormMerger
                 _ when inner == typeof(string) => "must be text",
                 _ when inner == typeof(List<int>) => "must be a list of whole numbers",
                 _ when inner == typeof(List<string>) => "must be a list of texts",
+                _ when inner == typeof(List<EHostKind>) => "must be a list of local and remote",
                 _ when inner.IsEnum => $"must be one of {string.Join(", ", Enum.GetNames(inner).Select(JsonNamingPolicy.CamelCase.ConvertName))}",
                 _ => "cannot be read",
             });

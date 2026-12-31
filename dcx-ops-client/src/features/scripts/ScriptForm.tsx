@@ -7,7 +7,7 @@ import { Panel } from '../../components/Panel'
 import { hostLabel, scriptHostOf } from '../remote-sessions/api'
 import { NotifyEndField } from '../remote-sessions/NotifyEndField'
 import { ArgFields } from './ArgFields'
-import type { ArgValues, ScriptPreview } from './api'
+import { withLists, type ArgValues, type ScriptPreview } from './api'
 
 interface ScriptFormProps {
   config: AppConfig
@@ -81,7 +81,7 @@ export function ScriptForm({ config, project, script, values, onChange, preview,
             else void runNow()
           }}
         >
-          <ArgFields args={script.args} values={values} onChange={onChange} />
+          <ArgFields args={withLists(script.args, config.projects.find(({ id }) => id === project)?.lists)} values={values} onChange={onChange} />
           <ErrorNote error={preview.error ?? error} />
           {problem && (
             <Text c={badFields.length > 0 ? 'dimmed' : 'red'} fz="sm" style={{ overflowWrap: 'anywhere' }}>

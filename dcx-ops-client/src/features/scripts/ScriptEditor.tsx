@@ -147,6 +147,7 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
   // Nothing changed: saving is allowed, and writes nothing.
   const canSave = !jsonPending && (form.canSave || (!!stored && !form.dirty))
   const groups = [...new Set(scripts.map(groupOf))]
+  const lists = config.projects.find(({ id }) => id === project)?.lists ?? {}
   const services = config.projects.find(({ id }) => id === project)?.services.map(({ name }) => name) ?? []
 
   return (
@@ -285,6 +286,7 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
                         <ArgumentCard
                           key={replaced}
                           script={draft}
+                          lists={lists}
                           index={index}
                           preview={preview.data?.arguments[index]?.name === arg.name.trim() ? preview.data.arguments[index] : undefined}
                           handle={handle}

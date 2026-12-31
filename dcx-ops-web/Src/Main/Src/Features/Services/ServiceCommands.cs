@@ -52,7 +52,7 @@ public sealed class ServiceCommands(AppConfig config, ProjectConfig project)
         ScriptPath(script); // says so when it is missing
         var used = new ScriptConfig { Name = script.Name, Args = script.Args.Where(arg => omitted?.Contains(arg.Name) != true).ToList() };
         Dictionary<string, string?> given = (values ?? new Dictionary<string, string>()).ToDictionary(item => item.Key, item => (string?)item.Value);
-        List<string> args = [..ScriptArguments.Build(used, given), ..added ?? []];
+        List<string> args = [..ScriptArguments.Build(used, given, config.Hosts, project.Lists), ..added ?? []];
         return (ScriptCommand.Local(script, _paths, args, OperatingSystem.IsWindows()) with { Secrets = ScriptArguments.Secrets(used, given) }).ToProcess();
     }
 

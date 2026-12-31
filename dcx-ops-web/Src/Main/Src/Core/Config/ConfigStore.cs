@@ -100,7 +100,7 @@ public sealed class ConfigStore(AppPaths paths) : IConfigStore
         _stamps = new Dictionary<string, (DateTime, long)?> { [paths.ConfigFile] = StampOf(paths.ConfigFile) };
         if (!main.Exists)
         {
-            return new ConfigSnapshot(EConfigStatus.Missing, new AppConfig(), null, []);
+            return new ConfigSnapshot(EConfigStatus.Missing, WithDefaults(new AppConfig()), null, []);
         }
 
         try
@@ -128,8 +128,15 @@ public sealed class ConfigStore(AppPaths paths) : IConfigStore
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ConfigException)
         {
-            return new ConfigSnapshot(EConfigStatus.Invalid, new AppConfig(), e.Message, []);
+            return new ConfigSnapshot(EConfigStatus.Invalid, WithDefaults(new AppConfig()), e.Message, []);
         }
+    }
+
+    /// <summary>What this instance was started with counts where the config says nothing.</summary>
+    private AppConfig WithDefaults(AppConfig config)
+    {
+        (config.Ssh ??= new SshConfig()).Default = paths.DefaultSshDir;
+        return config;
     }
 
     /// <summary>A config of an earlier version, wherever it comes from, becomes one of this version. Null when it was one already.</summary>
@@ -159,7 +166,7 @@ public sealed class ConfigStore(AppPaths paths) : IConfigStore
     private (ConfigSnapshot Snapshot, Dictionary<string, (DateTime, long)?> Stamps) Compose(ConfigDocuments files)
     {
         Dictionary<string, (DateTime, long)?> stamps = new() { [paths.ConfigFile] = StampOf(paths.ConfigFile) };
-        AppConfig config = JsonSerializer.Deserialize<AppConfig>(files.Main, AppJson.Options) ?? throw new JsonException("The file holds no config object.");
+        AppConfig config = WithDefaults(JsonSerializer.Deserialize<AppConfig>(files.Main, AppJson.Options) ?? throw new JsonException("The file holds no config object."));
         List<ProjectConfig> projects = [];
         List<ProjectFile> projectFiles = [];
         List<string> placeholders = [];
@@ -224,6 +231,14 @@ public sealed class ConfigStore(AppPaths paths) : IConfigStore
         if (project.FindEnvironment(EnvironmentConfig.LocalName) == null)
         {
             project.Environments.Insert(0, new EnvironmentConfig { Name = EnvironmentConfig.LocalName, Kind = EEnvironmentKind.Local });
+        }
+
+        project.Lists ??= [];
+        foreach (string id in project.Lists.Keys.ToList())
+        {
+            ChoiceListConfig list = project.Lists[id] ??= new ChoiceListConfig();
+            list.Choices ??= [];
+            list.ChoiceLabels ??= [];
         }
 
         project.Modes.ForEach(mode => mode.Name = NameOr(mode.Name, mode.Id));

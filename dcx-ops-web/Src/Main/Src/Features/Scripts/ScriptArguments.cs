@@ -12,11 +12,16 @@ public static class ScriptArguments
     /// <summary>More than any password or token, and little enough for the environment of every system.</summary>
     private const int MaxSecretBytes = 10_000;
 
+    private static readonly IReadOnlyDictionary<string, ChoiceListConfig> NoLists = new Dictionary<string, ChoiceListConfig>();
+
     /// <summary>
     /// <paramref name="values"/>: argument name to text; "true"/"false" for a flag. A name that is missing uses the default from
     /// the config, an empty text passes nothing. Several values of one argument are on lines of their own.
     /// </summary>
-    public static IReadOnlyList<string> Build(ScriptConfig script, IReadOnlyDictionary<string, string?> values)
+    /// <param name="hosts">Those of the config, for arguments of the type host; without them every value of one is refused.</param>
+    /// <param name="lists">Those of the project, for arguments with a list; without them such an argument is refused.</param>
+    public static IReadOnlyList<string> Build(
+        ScriptConfig script, IReadOnlyDictionary<string, string?> values, IReadOnlyList<HostConfig>? hosts = null, IReadOnlyDictionary<string, ChoiceListConfig>? lists = null)
     {
         string? unknown = values.Keys.FirstOrDefault(name => script.Args.All(arg => arg.Name != name));
         if (unknown != null)
@@ -24,7 +29,7 @@ public static class ScriptArguments
             throw ApiException.BadRequest($"{script.Name} has no argument \"{unknown}\".");
         }
 
-        return script.Args.SelectMany(arg => BuildOne(arg, values)).ToList();
+        return script.Args.SelectMany(arg => BuildOne(arg, values, hosts ?? [], lists ?? NoLists)).ToList();
     }
 
     /// <summary>Variable to value, for the secrets that were entered. <see cref="Build"/> checks them too, and passes nothing for one.</summary>
@@ -35,16 +40,19 @@ public static class ScriptArguments
         .ToDictionary(item => item.Variable ?? throw ApiException.BadRequest($"{script.Name}: a secret has no variable."), item => item.Value);
 
     /// <summary>Every argument by itself, for the page that defines them: what it passes with these values, and with an example.</summary>
-    public static IReadOnlyList<ArgumentPreview> Describe(ScriptConfig script, IReadOnlyDictionary<string, string?> values) => script.Args.Select(arg =>
+    public static IReadOnlyList<ArgumentPreview> Describe(
+        ScriptConfig script, IReadOnlyDictionary<string, string?> values, IReadOnlyList<HostConfig>? hosts = null, IReadOnlyDictionary<string, ChoiceListConfig>? lists = null) => script.Args.Select(arg =>
     {
+        hosts ??= [];
+        lists ??= NoLists;
         if (arg.Type == EScriptArgType.Secret)
         {
             string set = $"{arg.Variable}={SecretMask.Mask}";
-            return new ArgumentPreview(arg.Name, values.GetValueOrDefault(arg.Name) is { Length: > 0 } ? set : "", set, Text(() => BuildOne(arg, values)).Problem);
+            return new ArgumentPreview(arg.Name, values.GetValueOrDefault(arg.Name) is { Length: > 0 } ? set : "", set, Text(() => BuildOne(arg, values, hosts, lists)).Problem);
         }
 
-        string example = Text(() => BuildOne(arg, new Dictionary<string, string?> { [arg.Name] = ExampleOf(arg) })).Text;
-        (string text, string? problem) = Text(() => BuildOne(arg, values));
+        string example = Text(() => BuildOne(arg, new Dictionary<string, string?> { [arg.Name] = ExampleOf(arg, hosts, lists) }, hosts, lists)).Text;
+        (string text, string? problem) = Text(() => BuildOne(arg, values, hosts, lists));
         return new ArgumentPreview(arg.Name, text, example, problem);
 
         static (string Text, string? Problem) Text(Func<IEnumerable<string>> build)
@@ -60,17 +68,19 @@ public static class ScriptArguments
         }
     }).ToList();
 
-    private static string ExampleOf(ScriptArgConfig arg) => arg.Type switch
+    private static string ExampleOf(ScriptArgConfig arg, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists) => arg.Type switch
     {
         EScriptArgType.Flag => "true",
         _ when !string.IsNullOrWhiteSpace(arg.Default) => arg.Default,
-        EScriptArgType.Choice => string.Join('\n', arg.Choices.Take(arg.Multiple ? 2 : 1)),
+        EScriptArgType.Choice => string.Join('\n', arg.ChoicesOf(lists).Take(arg.Multiple ? 2 : 1)),
         EScriptArgType.Number => string.Create(CultureInfo.InvariantCulture, $"{arg.Min ?? arg.Max ?? 5}"),
         EScriptArgType.Extra => "one 'two words'",
+        EScriptArgType.Host => arg.HostsOf(hosts).FirstOrDefault()?.Name ?? "",
         _ => arg.Multiple ? "one\ntwo words" : "two words",
     };
 
-    private static IEnumerable<string> BuildOne(ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values)
+    private static IEnumerable<string> BuildOne(
+        ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists)
     {
         if (arg.Type == EScriptArgType.Fixed)
         {
@@ -83,11 +93,16 @@ public static class ScriptArguments
             return [];
         }
 
-        string label = arg.Label ?? arg.Name;
+        string label = arg.LabelOf(lists);
+        if (ProjectValidator.FindListProblem(arg, lists) is { } broken)
+        {
+            throw ApiException.BadRequest($"{label}: {broken}.");
+        }
+
         string value = (values.TryGetValue(arg.Name, out string? given) && given != null ? given : arg.Default ?? "").Trim();
         if (arg.Multiple)
         {
-            return BuildSeveral(arg, label, arg.SplitValues(value));
+            return BuildSeveral(arg, label, arg.SplitValues(value), hosts, lists);
         }
 
         CheckText(label, value);
@@ -107,7 +122,7 @@ public static class ScriptArguments
             return arg.Required ? throw ApiException.BadRequest($"{label} is required.") : [];
         }
 
-        CheckValue(arg, label, value);
+        CheckValue(arg, label, value, hosts, lists);
         IReadOnlyList<string> words = arg.Type == EScriptArgType.Extra ? ArgumentFormat.Split(value, label) : [value];
         return words.SelectMany(word => Fill(arg, word));
     }
@@ -117,7 +132,16 @@ public static class ScriptArguments
     {
         string label = arg.Label ?? arg.Name;
         string value = values.GetValueOrDefault(arg.Name) ?? "";
-        CheckText(label, value);
+        if (!arg.Multiline)
+        {
+            CheckText(label, value);
+        }
+        else if (value.Any(letter => char.IsControl(letter) && letter is not ('\n' or '\r' or '\t')))
+        {
+            // Among them is the zero byte, which no variable can hold and which ends a value on its way into screen.
+            throw ApiException.BadRequest($"{label}: control characters other than line breaks and tabs are not allowed. Is it a text file?");
+        }
+
         if (value.Length == 0 && arg.Required)
         {
             throw ApiException.BadRequest($"{label} is required.");
@@ -127,12 +151,12 @@ public static class ScriptArguments
     }
 
     /// <summary>One argument with all values, or the argument again for each.</summary>
-    private static IEnumerable<string> BuildSeveral(ScriptArgConfig arg, string label, IReadOnlyList<string> values)
+    private static IEnumerable<string> BuildSeveral(ScriptArgConfig arg, string label, IReadOnlyList<string> values, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists)
     {
         foreach (string value in values)
         {
             CheckText(label, value);
-            CheckValue(arg, label, value);
+            CheckValue(arg, label, value, hosts, lists);
         }
 
         if (values.Count == 0)
@@ -154,16 +178,21 @@ public static class ScriptArguments
         }
     }
 
-    private static void CheckValue(ScriptArgConfig arg, string label, string value)
+    private static void CheckValue(ScriptArgConfig arg, string label, string value, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists)
     {
-        if (arg.Type == EScriptArgType.Choice && !arg.Choices.Contains(value))
+        if (arg.Type == EScriptArgType.Choice && !arg.ChoicesOf(lists).Contains(value))
         {
-            throw ApiException.BadRequest($"{label}: \"{value}\" is not one of {string.Join(", ", arg.Choices)}.");
+            throw ApiException.BadRequest($"{label}: \"{value}\" is not one of {string.Join(", ", arg.ChoicesOf(lists))}.");
         }
 
         if (arg.Type == EScriptArgType.Number && ProjectValidator.FindNumberProblem(arg, value) is { } problem)
         {
             throw ApiException.BadRequest($"{label}: {problem}.");
+        }
+
+        if (arg.Type == EScriptArgType.Host && ProjectValidator.FindHostProblem(arg, hosts, value) is { } unusable)
+        {
+            throw ApiException.BadRequest($"{label}: {unusable}.");
         }
     }
 }

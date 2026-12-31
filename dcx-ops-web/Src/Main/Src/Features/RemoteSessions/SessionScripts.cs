@@ -61,17 +61,18 @@ public static partial class SessionScripts
     private const string FeedTemplate = """
         __VALUES__
         mkfifo "$run/secrets" || fail "The secrets cannot be passed on: no pipe in $run."
-        ( printf '%s\n' __NAMES__ > "$run/secrets" ) 2> /dev/null &
+        ( printf '%s\0' __NAMES__ > "$run/secrets" ) 2> /dev/null &
         feeder=$!
         unset __UNSET__
         """;
 
+    // Each value ends with a zero byte, the only one it cannot hold: it may have several lines.
     // Read here and not in run.sh itself, so that only the script has them. "<>" does not wait for the other end when that is gone.
     private const string TakeTemplate = """
         (
           [ -p "$run/secrets" ] && exec 3<> "$run/secrets" || { echo "The secrets did not arrive."; exit 1; }
           for name in __NAMES__; do
-            IFS= read -r -t 20 -u 3 "$name" || { echo "The secrets did not arrive."; exit 1; }
+            IFS= read -r -d '' -t 20 -u 3 "$name" || { echo "The secrets did not arrive."; exit 1; }
           done
           exec 3>&-
           rm -f "$run/secrets"

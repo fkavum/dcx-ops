@@ -106,6 +106,76 @@ public sealed class ScriptTests : IDisposable
         string Refused(Dictionary<string, string?> values) => Assert.Throws<ApiException>(() => ScriptArguments.Build(script, values)).Message;
     }
 
+    private static readonly HostConfig[] Hosts =
+        [new() { Name = "box" }, new() { Name = "github", Kind = EHostKind.Git }, new() { Name = "local", Kind = EHostKind.Local }, new() { Name = "my lab" }];
+
+    [Fact]
+    public void AHostArgument_OffersTheHostsOfTheConfig_NeverAGitServer()
+    {
+        Assert.Equal(["box", "local", "my lab"], Offered());
+        Assert.Equal(["box", "my lab"], Offered(EHostKind.Remote));
+        Assert.Equal(["local"], Offered(EHostKind.Local));
+        Assert.Equal(["box", "local", "my lab"], Offered(EHostKind.Local, EHostKind.Remote));
+        Assert.Empty(Offered(EHostKind.Git));
+
+        static IEnumerable<string> Offered(params EHostKind[] kinds) => new ScriptArgConfig { Type = EScriptArgType.Host, Kinds = [.. kinds] }.HostsOf(Hosts).Select(host => host.Name);
+    }
+
+    [Fact]
+    public void AHostArgument_PassesTheName_AndRefusesEverythingElse()
+    {
+        ScriptArgConfig machine = new() { Name = "machine", Label = "Machine", Type = EScriptArgType.Host, Format = "--on {value}", Default = "box" };
+        ScriptArgConfig target = new() { Name = "target", Type = EScriptArgType.Host, Format = "--target={value}", Kinds = [EHostKind.Remote] };
+        ScriptConfig script = Script(machine, target);
+
+        Assert.Equal(["--on", "box"], Build([]));
+        Assert.Equal(["--on", "local", "--target=my lab"], Build(new() { ["machine"] = "local", ["target"] = "my lab" }));
+        Assert.Equal([], Build(new() { ["machine"] = "" }));
+
+        Assert.Equal("Machine: host \"nowhere\" is not in hosts.", Refused(new() { ["machine"] = "nowhere" }));
+        Assert.Equal("Machine: host \"Box\" is not in hosts.", Refused(new() { ["machine"] = "Box" }));
+        Assert.Equal("Machine: \"github\" is a git server; nothing can run there.", Refused(new() { ["machine"] = "github" }));
+        Assert.Equal("target: \"local\" is a local host, which cannot be chosen here.", Refused(new() { ["target"] = "local" }));
+        Assert.Contains("not in hosts", Assert.Throws<ApiException>(() => ScriptArguments.Build(script, new Dictionary<string, string?>())).Message);
+        machine.Required = true;
+        Assert.Equal("Machine is required.", Refused(new() { ["machine"] = "" }));
+
+        IReadOnlyList<ArgumentPreview> arguments = ScriptArguments.Describe(script, new Dictionary<string, string?> { ["machine"] = "github" }, Hosts);
+        Assert.Equal([("", "--on box"), ("", "--target=box")], arguments.Select(argument => (argument.Text, argument.Example)));
+        Assert.Contains("git server", arguments[0].Problem);
+
+        IReadOnlyList<string> Build(Dictionary<string, string?> values) => ScriptArguments.Build(script, values, Hosts);
+        string Refused(Dictionary<string, string?> values) => Assert.Throws<ApiException>(() => Build(values)).Message;
+    }
+
+    [Fact]
+    public void AList_IsWhatTheArgumentOffers()
+    {
+        var lists = new Dictionary<string, ChoiceListConfig> { ["kind"] = new() { Label = "Machine kind", Choices = ["dev", "prod"] }, ["none"] = new() };
+        ScriptArgConfig one = new() { Name = "kind", Type = EScriptArgType.Choice, List = "kind", Format = "--kind={value}", Default = "dev" };
+        ScriptArgConfig several = new() { Name = "only", Label = "Only", Type = EScriptArgType.Choice, List = "kind", Format = "--only={value}", Multiple = true, Separator = "," };
+        ScriptConfig script = Script(one, several);
+
+        Assert.Equal(["--kind=dev"], Build([]));
+        Assert.Equal(["--kind=prod", "--only=prod,dev"], Build(new() { ["kind"] = "prod", ["only"] = "prod\ndev" }));
+        Assert.Equal("Machine kind: \"lab\" is not one of dev, prod.", Refused(new() { ["kind"] = "lab" }));
+        Assert.Equal("Only: \"lab\" is not one of dev, prod.", Refused(new() { ["only"] = "dev\nlab" }));
+        one.Default = null;
+        Assert.Equal(["--kind=dev", "--only=dev,prod"], ScriptArguments.Describe(script, new Dictionary<string, string?>(), lists: lists).Select(argument => argument.Example));
+
+        // Refused, also when nothing was chosen: a script must not start as if it had no such argument.
+        one.List = "gone";
+        Assert.Equal("kind: there is no list \"gone\" in this project.", Refused([]));
+        IReadOnlyList<ArgumentPreview> arguments = ScriptArguments.Describe(script, new Dictionary<string, string?>(), lists: lists);
+        Assert.Equal(["kind: there is no list \"gone\" in this project.", null], arguments.Select(argument => argument.Problem));
+        one.List = "none";
+        Assert.Equal("kind: the list \"none\" has no choices.", Refused([]));
+        Assert.Contains("there is no list", Assert.Throws<ApiException>(() => ScriptArguments.Build(script, new Dictionary<string, string?>())).Message);
+
+        IReadOnlyList<string> Build(Dictionary<string, string?> values) => ScriptArguments.Build(script, values, lists: lists);
+        string Refused(Dictionary<string, string?> values) => Assert.Throws<ApiException>(() => Build(values)).Message;
+    }
+
     [Fact]
     public void Describe_ShowsEveryArgument_AlsoWhenOneIsWrong()
     {

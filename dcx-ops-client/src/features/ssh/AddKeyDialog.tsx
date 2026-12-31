@@ -1,5 +1,6 @@
-import { Button, FileButton, Group, Modal, SegmentedControl, Stack, Text, Textarea, TextInput } from '@mantine/core'
+import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import { useState } from 'react'
+import { ChooseFileButton } from '../../components/ChooseFileButton'
 import { ErrorNote } from '../../components/ErrorNote'
 import { useSshChanges, type KeyFiles } from './api'
 
@@ -106,27 +107,19 @@ interface KeySourceProps {
 
 /** One half of a pair: pasted, read from a chosen file, or a path the backend reads. */
 function KeySource({ label, placeholder, text, path, onText, onPath, onFileName }: KeySourceProps) {
-  async function read(file: File | null) {
-    // A key is a few KB; anything big is the wrong file, and the backend says so.
-    if (file) {
-      onText(await file.slice(0, 100_000).text())
-      onFileName?.(file.name)
-    }
-  }
-
   return (
     <Stack gap={4}>
       <Group justify="space-between" align="flex-end">
         <Text fz="xs" fw={500}>
           {label}
         </Text>
-        <FileButton onChange={read}>
-          {(props) => (
-            <Button {...props} size="compact-xs" variant="default" aria-label={`Choose the file of: ${label}`}>
-              Choose file…
-            </Button>
-          )}
-        </FileButton>
+        <ChooseFileButton
+          label={label}
+          onText={(content, fileName) => {
+            onText(content)
+            onFileName?.(fileName)
+          }}
+        />
       </Group>
       <Textarea
         aria-label={`${label}, text`}

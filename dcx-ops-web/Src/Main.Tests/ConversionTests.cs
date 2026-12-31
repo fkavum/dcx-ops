@@ -42,7 +42,7 @@ public sealed class ConversionTests : IDisposable
     [Fact]
     public void OldFile_IsConvertedOnce_AndNothingIsLost()
     {
-        _app.WriteConfig(Old);
+        _app.WriteConfig(Old, asItIs: true);
 
         ConfigSnapshot snapshot = _app.Config.Current;
 
@@ -119,7 +119,7 @@ public sealed class ConversionTests : IDisposable
     public void AnUnusableOldFile_IsLeftAlone()
     {
         const string json = """{ "projects": [ { "id": "a", "rootPath": "x" }, { "id": "a", "rootPath": "y" } ] }""";
-        _app.WriteConfig(json);
+        _app.WriteConfig(json, asItIs: true);
 
         Assert.Equal(EConfigStatus.Invalid, _app.Config.Current.Status);
         Assert.Equal(json, File.ReadAllText(_app.Paths.ConfigFile));

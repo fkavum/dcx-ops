@@ -34,7 +34,7 @@ public sealed class MysqlTargetTests : IDisposable
         var commands = new MysqlCommands(ssh);
         _inspector = new MysqlInspector(_app.Config, commands, _app.Runner, _app.Tools, ssh);
         _settings = new TargetSettings(_app.Config, _inspector, commands, new MysqlSessions(_app.Config, ssh, _app.Runner), _app.Runner);
-        _app.WriteConfig(Json);
+        _app.WriteConfig(Json, asItIs: true);
         _app.WriteProject("shop", """{ "id": "shop", "later": 1, "databases": [ "a", "shop-prod" ] }""");
         _app.WriteProject("blog", """{ "id": "blog" }""");
     }

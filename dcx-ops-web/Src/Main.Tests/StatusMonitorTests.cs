@@ -143,7 +143,7 @@ public sealed class StatusMonitorTests : IDisposable
     [Fact]
     public async Task Rounds_AreConfigured_Paused_AndRunByTheScheduler()
     {
-        _app.WriteConfig("""{ "statusChecks": { "later": 1 }, "ssh": {} }""");
+        _app.WriteConfig("""{ "statusChecks": { "later": 1 } }""");
         var clock = new TestClock("2026-06-01 12:00");
         StatusMonitor monitor = NewMonitor();
         using var board = NewBoard(monitor);

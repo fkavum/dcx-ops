@@ -188,13 +188,15 @@ export interface ScriptArgConfig {
   name: string
   label: string | null
   help: string | null
-  type: 'text' | 'choice' | 'flag' | 'extra' | 'fixed' | 'number' | 'secret'
+  type: 'text' | 'choice' | 'flag' | 'extra' | 'fixed' | 'number' | 'secret' | 'host'
   format: string
   required: boolean
   default: string | null
   choices: string[]
   /** What the form shows for a choice, when that is not what is passed. */
   choiceLabels: Record<string, string>
+  /** Of a choice, instead of "choices": the id of one of the lists of the project; see withLists in features/scripts/api.ts. */
+  list: string | null
   /** Takes several values; in "default" and in what a form sends, each is on a line of its own. */
   multiple: boolean
   /** Between several values in one argument; null: the argument again for each. */
@@ -203,6 +205,18 @@ export interface ScriptArgConfig {
   max: number | null
   /** Of a secret: the environment variable it is given as. */
   variable: string | null
+  /** Of a secret: a text with line breaks, like a private key. */
+  multiline: boolean
+  /** Of a host: only hosts of these kinds; none: local and remote. */
+  kinds: HostKind[]
+}
+
+/** A dropdown that several scripts of a project use; edited in the file of the project. */
+export interface ChoiceListConfig {
+  /** Of an argument without a label of its own. */
+  label: string | null
+  choices: string[]
+  choiceLabels: Record<string, string>
 }
 
 /** "onFailure": only when it did not go well. */
@@ -239,6 +253,8 @@ export interface ProjectConfig {
   services: ServiceConfig[]
   modes: StartModeConfig[]
   stop: ProjectStopConfig | null
+  /** By id. */
+  lists: Record<string, ChoiceListConfig>
   scripts: ScriptConfig[]
   logAlerts: LogAlertConfig[]
   /** Names of mysqlTargets. */

@@ -19,7 +19,7 @@ public sealed class ScriptService(IConfigStore configStore, IJobService jobs, Re
         try
         {
             Target target = Find(request);
-            arguments = ScriptArguments.Describe(target.Script, request.Args ?? []);
+            arguments = ScriptArguments.Describe(target.Script, request.Args ?? [], target.Hosts, target.Lists);
             ScriptCommand command = Build(target, request, out FieldError? missing);
             return new ScriptPreview(command.Display, command.WorkingDirectory, missing?.Message)
             {
@@ -89,7 +89,7 @@ public sealed class ScriptService(IConfigStore configStore, IJobService jobs, Re
             ? (project?.Scripts ?? config.General.Scripts).FirstOrDefault(script => script.Id == request.Script) ?? throw ApiException.NotFound($"No script \"{request.Script}\" in the config.")
             : editor.DraftScript(project?.Id, request.Script, request.Draft);
         string? host = config.HostOf(project, script);
-        return new Target(script, ConfigPaths.For(config, project, host), host);
+        return new Target(script, ConfigPaths.For(config, project, host), host, config.Hosts, project?.Lists ?? []);
     }
 
     /// <param name="missing">The script file, when it is not there. On another host nobody looks.</param>
@@ -97,7 +97,7 @@ public sealed class ScriptService(IConfigStore configStore, IJobService jobs, Re
     {
         missing = null;
         ScriptConfig script = target.Script;
-        IReadOnlyList<string> args = ScriptArguments.Build(script, request.Args ?? []);
+        IReadOnlyList<string> args = ScriptArguments.Build(script, request.Args ?? [], target.Hosts, target.Lists);
         IReadOnlyDictionary<string, string> secrets = ScriptArguments.Secrets(script, request.Args ?? []);
         if (!target.IsLocal)
         {
@@ -115,7 +115,7 @@ public sealed class ScriptService(IConfigStore configStore, IJobService jobs, Re
         return script.Runner == EScriptRunner.Screen ? ScriptCommand.ForShell(script, target.Paths, args) with { Secrets = secrets } : command;
     }
 
-    private sealed record Target(ScriptConfig Script, ConfigPaths Paths, string? Host)
+    private sealed record Target(ScriptConfig Script, ConfigPaths Paths, string? Host, IReadOnlyList<HostConfig> Hosts, IReadOnlyDictionary<string, ChoiceListConfig> Lists)
     {
         public bool IsLocal => !Paths.IsRemote;
     }

@@ -38,6 +38,26 @@ public sealed class ScriptSecretTests : IDisposable
 
         """;
 
+    /// <summary>Several lines, with what a shell, a variable or a pipe could take apart. A file from Windows has \r in it.</summary>
+    private const string KeyText = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + Sentinel + " 'a' \"b\" $HOME ${PATH} `x` $(id) \\n \\\\ \\0 %s %% !! é😀\n\n  \ttab, and a \\\n__NAMES__ EOF\r\n'\n-----END OPENSSH PRIVATE KEY-----";
+
+    public static TheoryData<string> SeveralLines => new()
+    {
+        KeyText, KeyText + "\n", KeyText + "\n\n\n", "\n" + KeyText, "\n", string.Join('\n', Enumerable.Repeat("-----BEGIN 'x' 0123456789 $y", 340)),
+    };
+
+    /// <summary>Two values, so that one cannot spill into the other.</summary>
+    private const string KeysScript = """
+        for name in PRIVATE_KEY PUBLIC_KEY; do
+          printf '%s: %s bytes, ' "$name" "$(printf %s "${!name}" | wc -c | tr -d ' ')"
+          printf %s "${!name}" | openssl dgst -sha256 | sed 's/.* //'
+        done
+        env | grep -c DCX_OPS_ || true
+
+        """;
+
+    private const string PublicKeyText = "ssh-ed25519 AAAA 'me'\nsecond line\n";
+
     private readonly TestApp _app = new();
     private readonly string _home;
 
@@ -45,6 +65,7 @@ public sealed class ScriptSecretTests : IDisposable
     {
         _home = Directory.CreateDirectory(_app.PathOf("a home")).FullName;
         File.WriteAllText(Path.Combine(_home, "ask.sh"), AskingScript);
+        File.WriteAllText(Path.Combine(_home, "keys.sh"), KeysScript);
     }
 
     public void Dispose() => _app.Dispose();
@@ -93,6 +114,11 @@ public sealed class ScriptSecretTests : IDisposable
 
         Assert.Equal(["default", "format", "multiple"], Issues("""{ "name": "a", "type": "secret", "variable": "A", "default": "x", "format": "--p={value}", "multiple": true }"""));
         Assert.Equal(["variable"], Issues("""{ "name": "a", "variable": "A" }"""));
+        Assert.Empty(Issues("""{ "name": "a", "type": "secret", "variable": "A", "multiline": true }"""));
+        foreach (string type in new[] { "text", "number", "extra", "host" })
+        {
+            Assert.Equal(["multiline"], Issues($$"""{ "name": "a", "type": "{{type}}", "multiline": true }"""));
+        }
         Assert.Equal(["variable"], Issues("""{ "name": "a", "type": "secret", "variable": "A" }, { "name": "b", "type": "secret", "variable": "A" }"""));
 
         List<string> Issues(string args)
@@ -181,6 +207,136 @@ public sealed class ScriptSecretTests : IDisposable
         CapturedResult result = await _app.Runner.CaptureAsync(Sessions().BashOn(null, SessionScripts.Direct(command)), TimeSpan.FromSeconds(20));
         Assert.Equal(137, result.ExitCode);
         Assert.DoesNotContain(Sentinel, result.StdOut + result.StdErr);
+    }
+
+    // ---- several lines
+
+    [Fact]
+    public void OnlyAMultilineSecret_MayHaveSeveralLines()
+    {
+        ScriptConfig script = new() { Name = "S", Args = [Secret(), Secret("key", "KEY")] };
+        script.Args[1].Multiline = true;
+
+        List<string> samples = SeveralLines.OfType<object[]>().Select(row => (string)row[0]).ToList();
+        Assert.Equal(6, samples.Count);
+        foreach (string value in samples)
+        {
+            var values = new Dictionary<string, string?> { ["key"] = value };
+            Assert.Empty(ScriptArguments.Build(script, values));
+            Assert.Equal([new("KEY", value)], ScriptArguments.Secrets(script, values));
+            Assert.Contains("line breaks", Assert.Throws<ApiException>(() => ScriptArguments.Secrets(script, new Dictionary<string, string?> { ["password"] = value })).Message);
+        }
+
+        Assert.Equal(["", "KEY=********"], ScriptArguments.Describe(script, new Dictionary<string, string?> { ["key"] = KeyText }).Select(argument => argument.Text));
+        foreach (string refused in new[] { Sentinel + "\0", Sentinel + "\u001b[0m", Sentinel + new string('\n', 10_000) })
+        {
+            Assert.DoesNotContain(Sentinel, Assert.Throws<ApiException>(() => ScriptArguments.Build(script, new Dictionary<string, string?> { ["key"] = refused })).Message);
+        }
+
+        script.Args[1].Required = true;
+        Assert.Equal("key is required.", Assert.Throws<ApiException>(() => ScriptArguments.Build(script, new Dictionary<string, string?>())).Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(SeveralLines))]
+    public async Task SeveralLines_ArriveUnchanged_InAJobOnThisPc(string value)
+    {
+        ScriptService scripts = ConfigureKeys("process", null);
+        JobInfo job = await _app.Jobs.WaitAsync((await scripts.RunAsync(KeysRequest(value))).Job.Id);
+        Assert.Contains(KeysOutput(value, "\n"), _app.OutputOf(job.Id));
+        AssertNowhere(Sentinel, _app.Paths.DataDir);
+    }
+
+    /// <summary>All of it except the network: "ssh" is a program that runs here what the host would get, with the same input.</summary>
+    [Theory]
+    [MemberData(nameof(SeveralLines))]
+    public async Task SeveralLines_ArriveUnchanged_OverSsh(string value)
+    {
+        ScriptService scripts = ConfigureKeys("process", "box");
+        JobInfo job = await _app.Jobs.WaitAsync((await scripts.RunAsync(KeysRequest(value))).Job.Id);
+        Assert.Contains(KeysOutput(value, "\n"), _app.OutputOf(job.Id));
+        Assert.DoesNotContain(Sentinel, await File.ReadAllTextAsync(_app.PathOf("ssh-args")));
+        AssertNowhere(Sentinel, _app.Paths.DataDir, _home);
+    }
+
+    [Theory]
+    [MemberData(nameof(SeveralLines))]
+    public async Task SeveralLines_ArriveUnchanged_InScreen_AndLeaveNoTrace(string value)
+    {
+        if (_app.Tools.Find("screen") == null)
+        {
+            return;
+        }
+
+        // On this PC as the page starts it, except for the home folder.
+        var command = new ScriptCommand(_home, "bash", ["./keys.sh"], new Dictionary<string, string>())
+        {
+            Secrets = new Dictionary<string, string> { ["PRIVATE_KEY"] = value, ["PUBLIC_KEY"] = PublicKeyText },
+        };
+        (JobInfo start, string session) = await Sessions().StartAsync(null, $"keys-{Guid.NewGuid().ToString("N")[..6]}", "p", "S", command);
+        Assert.True(start.State == ERunState.Succeeded, _app.OutputOf(start.Id));
+        await CheckAsync(session);
+
+        // On a host.
+        ScriptService scripts = ConfigureKeys("screen", "box");
+        ScriptRun started = await scripts.RunAsync(KeysRequest(value));
+        Assert.True(started.Session != null, _app.OutputOf(started.Job.Id));
+        await CheckAsync(started.Session);
+        Assert.DoesNotContain(Sentinel, await File.ReadAllTextAsync(_app.PathOf("ssh-args")));
+
+        async Task CheckAsync(string name)
+        {
+            Assert.Contains(KeysOutput(value, "\r\n"), await LogUntilAsync(name, "[exit code 0]"));
+            Assert.False(File.Exists(Path.Combine(RunFolder(name), "secrets")));
+            AssertNowhere(Sentinel, _home, _app.Paths.DataDir);
+        }
+    }
+
+    [Fact]
+    public void AStartScript_GetsSeveralLinesToo()
+    {
+        ConfigureKeys("process", null);
+        ProjectConfig project = _app.Store.Config.FindProject("p")!;
+        ProcessSpec spec = new ServiceCommands(_app.Store.Config, project).Script(project.Scripts[0], new Dictionary<string, string> { ["private"] = KeyText, ["public"] = PublicKeyText });
+        Assert.Equal((KeyText, PublicKeyText), (spec.Env["PRIVATE_KEY"], spec.Env["PUBLIC_KEY"]));
+        Assert.DoesNotContain(Sentinel, spec.Display);
+    }
+
+    private static ScriptRequest KeysRequest(string value) => new("p", "s", new() { ["private"] = value, ["public"] = PublicKeyText });
+
+    private static string KeysOutput(string value, string lineBreak) => string.Join(lineBreak,
+        $"PRIVATE_KEY: {Encoding.UTF8.GetByteCount(value)} bytes, {Sum(value)}", $"PUBLIC_KEY: {Encoding.UTF8.GetByteCount(PublicKeyText)} bytes, {Sum(PublicKeyText)}", "0", "");
+
+    /// <summary>The host "box" is this PC with another home folder. Not for screen without a host: that would use the real one.</summary>
+    private ScriptService ConfigureKeys(string runner, string? host)
+    {
+        Assert.False(runner == "screen" && host == null);
+        string ssh = _app.PathOf("fake-ssh");
+        File.WriteAllText(ssh, $"#!/bin/bash\nprintf '%s\\n' \"$@\" >> '{_app.PathOf("ssh-args")}'\nexport HOME='{_home}' SHELL=/bin/bash\nfor last; do :; done\nexec /bin/bash -c \"$last\"\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(ssh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        static JsonObject Key(string name, string variable) => new() { ["name"] = name, ["type"] = "secret", ["variable"] = variable, ["multiline"] = true };
+        _app.WriteConfig(new JsonObject
+        {
+            ["projectsRoot"] = _home,
+            ["hosts"] = new JsonArray(new JsonObject { ["name"] = "box", ["address"] = "192.0.2.1", ["user"] = "u", ["projectsRoot"] = _home }),
+            ["ssh"] = new JsonObject { ["dir"] = _app.FakeSshDir() },
+            ["tools"] = new JsonObject { ["ssh"] = ssh },
+            ["projects"] = new JsonArray(new JsonObject { ["id"] = "p" }),
+        }.ToJsonString());
+        _app.WriteProject("p", new JsonObject
+        {
+            ["rootPath"] = ".",
+            ["scripts"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "s", ["path"] = "keys.sh", ["runner"] = runner, ["host"] = host, ["args"] = new JsonArray(Key("private", "PRIVATE_KEY"), Key("public", "PUBLIC_KEY")),
+            }),
+        }.ToJsonString());
+        Assert.Empty(_app.Config.Current.Issues["p"]);
+        return new ScriptService(_app.Config, _app.Jobs, Sessions(new SshCommandBuilder(_app.Config)), _app.NewEditor());
     }
 
     // ---- screen: the real thing on this PC

@@ -31,6 +31,9 @@ public sealed class ProjectConfig
     /// <summary>How the whole project is stopped. Null: every service on its own.</summary>
     public ProjectStopConfig? Stop { get; set; }
 
+    /// <summary>Choices that several scripts offer, by id: <see cref="ScriptArgConfig.List"/>. Edited in the file.</summary>
+    public Dictionary<string, ChoiceListConfig> Lists { get; set; } = [];
+
     public List<ScriptConfig> Scripts { get; set; } = [];
 
     /// <summary>Messages when a line of a log matches.</summary>
@@ -531,7 +534,7 @@ public enum EScriptArgType
     /// <summary>Free text.</summary>
     Text,
 
-    /// <summary>One of <see cref="ScriptArgConfig.Choices"/>.</summary>
+    /// <summary>One of <see cref="ScriptArgConfig.Choices"/>, or of the list of the project that <see cref="ScriptArgConfig.List"/> names.</summary>
     Choice,
 
     /// <summary>On/off; default "true" or "false".</summary>
@@ -551,6 +554,21 @@ public enum EScriptArgType
     /// command line and never stored. Empty: the variable is not set.
     /// </summary>
     Secret,
+
+    /// <summary>The name of one of <see cref="AppConfig.Hosts"/>, see <see cref="ScriptArgConfig.HostsOf"/>.</summary>
+    Host,
+}
+
+/// <summary>A dropdown that is defined once for all scripts of a project, e.g. dev and prod.</summary>
+public sealed class ChoiceListConfig
+{
+    /// <summary>What an argument without a label of its own is called.</summary>
+    public string? Label { get; set; }
+
+    public List<string> Choices { get; set; } = [];
+
+    /// <summary>As <see cref="ScriptArgConfig.ChoiceLabels"/>.</summary>
+    public Dictionary<string, string> ChoiceLabels { get; set; } = [];
 }
 
 /// <summary>Whether a message is sent when a run ends.</summary>
@@ -577,7 +595,7 @@ public sealed class ScriptArgConfig
     public EScriptArgType Type { get; set; } = EScriptArgType.Text;
 
     /// <summary>
-    /// What is passed: for text, number and choice "{value}" is replaced ("--only={value}") and an empty value passes nothing;
+    /// What is passed: for text, number, choice and host "{value}" is replaced ("--only={value}") and an empty value passes nothing;
     /// for a flag it is the literal argument passed when on ("--dry-run"). One argument, unless it holds a space: "--only {value}" is two.
     /// See <see cref="ArgumentFormat"/>.
     /// </summary>
@@ -593,6 +611,9 @@ public sealed class ScriptArgConfig
     /// <summary>What the form shows for a choice, when that is not what is passed: "--docker" to "In Docker".</summary>
     public Dictionary<string, string> ChoiceLabels { get; set; } = [];
 
+    /// <summary>For type choice, instead of <see cref="Choices"/>: the id of one of <see cref="ProjectConfig.Lists"/>. Read them with <see cref="ChoicesOf"/>.</summary>
+    public string? List { get; set; }
+
     /// <summary>Takes several values: for text, number and choice. In <see cref="Default"/>, and in what a form sends, each is on a line of its own.</summary>
     public bool Multiple { get; set; }
 
@@ -606,6 +627,25 @@ public sealed class ScriptArgConfig
 
     /// <summary>For type secret: the name of the environment variable.</summary>
     public string? Variable { get; set; }
+
+    /// <summary>For type secret: a text with line breaks, like a private key. The form has a text area and takes a file.</summary>
+    public bool Multiline { get; set; }
+
+    /// <summary>For type host: only hosts of these kinds. Empty: local and remote. Never git, where nothing can run.</summary>
+    public List<EHostKind> Kinds { get; set; } = [];
+
+    /// <summary>For type choice: what can be chosen; nothing when the list is not there.</summary>
+    /// <param name="lists">Those of the project.</param>
+    public IReadOnlyList<string> ChoicesOf(IReadOnlyDictionary<string, ChoiceListConfig> lists) =>
+        string.IsNullOrEmpty(List) ? Choices : lists.GetValueOrDefault(List)?.Choices ?? [];
+
+    /// <summary>What the form calls it, also in messages.</summary>
+    public string LabelOf(IReadOnlyDictionary<string, ChoiceListConfig> lists) =>
+        Label ?? (string.IsNullOrEmpty(List) ? null : lists.GetValueOrDefault(List)?.Label) ?? Name;
+
+    /// <summary>For type host: what can be chosen, in the order of the config.</summary>
+    public IEnumerable<HostConfig> HostsOf(IEnumerable<HostConfig> hosts) =>
+        hosts.Where(host => host.Kind != EHostKind.Git && (Kinds.Count == 0 || Kinds.Contains(host.Kind)));
 
     /// <summary>The values in a text: all of it, or its lines with <see cref="Multiple"/>.</summary>
     public IReadOnlyList<string> SplitValues(string text) =>

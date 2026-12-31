@@ -29,7 +29,7 @@ dcx-ops-manager/   this file, docs/, tools/ (run.sh + run.cmd, dcx + dcx.cmd, ch
 | Backend tests | `cd dcx-ops-web && dotnet test` (needs bash); `DCX_OPS_TEST_DOCKER=1` adds the ones with a throwaway MySQL |
 | Client check | `cd dcx-ops-client && npm run build && npm run lint` |
 | Before a commit | `node dcx-ops-manager/tools/check-public.mjs`: nothing of yours in the files git would publish, see [below](#the-repo-is-public) |
-| Second instance | set `DCX_OPS_PORT`, `DCX_OPS_DATA`, and for `--dev` `DCX_OPS_CLIENT_PORT`; two instances cannot share a data folder. `DCX_OPS_BACKGROUND=off` when its config names real servers: otherwise it checks them |
+| Second instance | set `DCX_OPS_PORT`, `DCX_OPS_DATA`, `DCX_OPS_SSH`, and for `--dev` `DCX_OPS_CLIENT_PORT`; two instances cannot share a data folder. Without `DCX_OPS_SSH`, or with the same `ssh.dir` in its config, it rewrites the ssh config of the first. `DCX_OPS_BACKGROUND=off` when its config names real servers: otherwise it checks them |
 
 ## Add a feature
 

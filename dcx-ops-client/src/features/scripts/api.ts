@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, type FieldError } from '../../api/client'
-import type { JobInfo, NotifyEnd, ScriptArgConfig, ScriptConfig } from '../../api/types'
+import type { ChoiceListConfig, JobInfo, NotifyEnd, ScriptArgConfig, ScriptConfig } from '../../api/types'
 import { usePathReport } from '../settings/api'
 
 // Twins of Features/Scripts/ScriptsController.cs
@@ -75,6 +75,14 @@ export const defaultValue = (arg: Pick<ScriptArgConfig, 'type' | 'default'>) => 
 
 export const defaultValues = (script: ScriptConfig): ArgValues =>
   Object.fromEntries(script.args.filter(({ type }) => type !== 'fixed').map((arg) => [arg.name, defaultValue(arg)]))
+
+/** For showing them: an argument that names a list of the project gets its choices, and its label when it has none. The backend does the same (ScriptArgConfig.ChoicesOf). */
+export const withLists = (args: ScriptArgConfig[], lists: Record<string, ChoiceListConfig> | undefined): ScriptArgConfig[] =>
+  args.map((arg) => {
+    if (arg.type !== 'choice' || !arg.list) return arg
+    const list = lists?.[arg.list]
+    return { ...arg, label: arg.label || list?.label || null, choices: list?.choices ?? [], choiceLabels: list?.choiceLabels ?? {} }
+  })
 
 export const groupOf = (script: Pick<ScriptConfig, 'group' | 'runner'>) => script.group || (script.runner === 'screen' ? 'Builds' : 'Tools')
 

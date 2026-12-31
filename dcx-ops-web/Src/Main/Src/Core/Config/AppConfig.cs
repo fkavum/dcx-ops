@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Main.Core.Common;
 
 namespace Main.Core.Config;
@@ -215,8 +216,18 @@ public sealed class S3Config
 
 public sealed class SshConfig
 {
-    /// <summary>The app's own keys, config and known_hosts. ~/.ssh is never touched.</summary>
-    public string Dir { get; set; } = "~/.dcx-ops/ssh";
+    private string? _dir;
+
+    /// <summary>The app's own keys, config and known_hosts. ~/.ssh is never touched. Not in the config: <see cref="Default"/>.</summary>
+    public string Dir
+    {
+        get => _dir ?? Default;
+        set => _dir = value;
+    }
+
+    /// <summary><see cref="AppPaths.DefaultSshDir"/>, once a config has been read.</summary>
+    [JsonIgnore]
+    public string Default { get; set; } = AppPaths.UsualSshDir;
 
     /// <summary>Name of the key for hosts that do not choose one. Empty: "id_dcx_ops" when it exists, else the only key there is.</summary>
     public string? DefaultKey { get; set; }

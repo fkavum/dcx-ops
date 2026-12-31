@@ -14,6 +14,7 @@ environment:
   DCX_OPS_PORT    another backend port (default 20700)
   DCX_OPS_CONFIG  another config file (default config/local.config.json)
   DCX_OPS_DATA    another data folder (default .data)
+  DCX_OPS_SSH     another ssh folder, for a config without "ssh.dir" (default ~/.dcx-ops/ssh)
   DCX_OPS_CLIENT_PORT  another Vite port for --dev (default 20720)
 USAGE
 }

@@ -108,7 +108,7 @@ Things that are easy to get wrong:
 - `HostConfig.Alias` is `SshAlias`, or `Name` when that is empty. Use it for ssh.
 - `ScriptArgConfig`: `ScriptArguments.Build` (`Features/Scripts`) turns values into arguments, in list order: use it, never `Format` by itself. A format with a space is several
   arguments (`ArgumentFormat.Words`), and `Multiple` has a value per line (`SplitValues`). An empty value passes nothing; `Default` of a flag is `"true"`/`"false"`. Secrets are not in it: `ScriptArguments.Secrets`
-  gives them as variables, for `ScriptCommand.Secrets` (never into `Env`, which is written to a file for `screen`).
+  gives them as variables, for `ScriptCommand.Secrets` (never into `Env`, which is written to a file for `screen`). Give `Build` the `Hosts` of the config: without them every value of the type `host` is refused; and the `Lists` of the project: an argument with a `List` has no `Choices` of its own, so read them with `ChoicesOf(lists)`, and its name with `LabelOf(lists)`. In the client `withLists` (`features/scripts/api.ts`) fills them in for a form.
 - `ScriptConfig.WindowsPath` replaces `Path` on Windows, for local scripts. `WorkingDirectory` defaults to the script's folder.
 - The date in a log path is `LogPath` (`Fill`, `FindProblem`).
 - `RepoConfig.Folder` is relative to `ProjectsRoot`, not to `RootPath`; compare and check folders with `RepoFolder`. `AppConfig.AllRepos()` has them all.
@@ -391,12 +391,14 @@ Signatures, JSON shapes and rules: [notifications.md](notifications.md). In shor
 
 ## 10. Tests
 
-`dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)` (a project inside it is converted into a file), `WriteProject(id, json)`, `Config`, `Store`, `NewEditor()`, `NewServiceManager()`, `Tools`, `Runner`,
-`Jobs`, `NewJobService()` (as after a restart), `Settings` (background tasks are off in it), `FakeSshDir()` (for `ssh.dir`, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
+`dcx-ops-web/Src/Main.Tests`. `TestApp` gives a temp folder with real services: `WriteConfig(json)` (a project inside it is converted into a file; an `ssh.dir` below the temp folder is added, unless `asItIs`), `WriteProject(id, json)`, `Config`, `Store`, `NewEditor()`, `NewServiceManager()`, `Tools`, `Runner`,
+`Jobs`, `NewJobService()` (as after a restart), `Settings` (background tasks are off in it), `FakeSshDir()` (an `ssh.dir` that looks set up, so that commands for a remote host can be built), `TestApp.Bash(script, args)`, `WaitUntilAsync`, `ReadToEndAsync`. `ApiTests` shows how to go
 through HTTP and the WebSocket. Put a feature's tests in its own file.
 
 `DCX_OPS_TEST_DOCKER=1 dotnet test` also runs the viewer's tests against a real MySQL (`[DockerFact]`). They start a container of their own from `mysql:8.0` and
 remove it; without the variable they are skipped.
 
-Several people or agents at once: give each run its own `DCX_OPS_PORT` and `DCX_OPS_DATA` (and `DCX_OPS_CLIENT_PORT` with `--dev`).
+**The ssh folder**: without `ssh.dir` in the config it is `~/.dcx-ops/ssh`, that of the person who runs the tests, and every change of a host rewrites its `config`. So a test begins with the `Settings` of `TestApp`: `DCX_OPS_SSH` in it is the folder for a config that names none.
+
+Several people or agents at once: give each run its own `DCX_OPS_PORT`, `DCX_OPS_DATA` and `DCX_OPS_SSH` (and `DCX_OPS_CLIENT_PORT` with `--dev`).
 Building into the same `bin/` folder at the same time can still collide; use separate checkouts for that.

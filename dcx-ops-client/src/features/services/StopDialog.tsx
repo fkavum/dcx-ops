@@ -2,6 +2,7 @@ import { List, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { ProjectConfig } from '../../api/types'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { withLists } from '../scripts/api'
 import { useStop, type ServiceStatus } from './api'
 import { ArgFields } from './ArgFields'
 import { argsOf, stopScript } from './scripts'
@@ -63,7 +64,7 @@ export function StopDialog({ project, services, target, onClose }: StopDialogPro
               Also used by other projects: {shared.map(({ name, sharedWith }) => `${name} (${sharedWith.join(', ')})`).join(', ')}.
             </Text>
           )}
-          <ArgFields args={argsOf(stopScript(project))} values={values} onChange={setValues} />
+          <ArgFields args={withLists(argsOf(stopScript(project)), project.lists)} values={values} onChange={setValues} />
         </Stack>
       )}
     </ConfirmDialog>

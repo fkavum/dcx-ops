@@ -6,7 +6,8 @@ type ArgType = ScriptArgConfig['type']
 export const argTypes: { type: ArgType; title: string; summary: string }[] = [
   { type: 'flag', title: 'Switch', summary: 'On or off: passed when it is on, like --dry-run' },
   { type: 'text', title: 'Text', summary: 'Anything typed: a version, a branch' },
-  { type: 'choice', title: 'Choice', summary: 'A dropdown with the values you list' },
+  { type: 'choice', title: 'Choice', summary: 'A dropdown with the values you list, or with a list of the project' },
+  { type: 'host', title: 'Host', summary: 'A dropdown with the hosts of General / Hosts / SSH' },
   { type: 'number', title: 'Number', summary: 'Checked, between a minimum and a maximum if you like' },
   { type: 'fixed', title: 'Always passed', summary: 'No field in the form: for --yes and the like' },
   { type: 'secret', title: 'Secret', summary: 'A masked field, given as an environment variable; never shown or stored' },

@@ -46,6 +46,12 @@ public sealed class ConfigEditTests : IDisposable
         Assert.Equal("""{ "hosts": [ { "key": "bb", "name": "a" } ], "x": { "key": "a" } }""", ConfigText.ReplaceValues(json, "key", "a", "bb", "hosts"));
         Assert.Equal("""{ "hosts": [ { "key": "bb", "name": "a" } ], "x": { "key": "bb" } }""", ConfigText.ReplaceValues(json, "key", "a", "bb"));
         Assert.Equal(["hosts/a", "x"], ConfigText.FindValues(json, "key", "a"));
+
+        // Only in objects of one type, wherever that is said; not in what is around or inside them.
+        const string typed = """{ "default": "a", "x": [ { "default": "a", "in": { "default": "a" }, "type": "Host" }, { "type": "text", "default": "a" }, { "name": "n", "type": "host", "default": "a" } ] }""";
+        Assert.Equal("""{ "default": "a", "x": [ { "default": "bb", "in": { "default": "a" }, "type": "Host" }, { "type": "text", "default": "a" }, { "name": "n", "type": "host", "default": "bb" } ] }""",
+            ConfigText.ReplaceValues(typed, "default", "a", "bb", ofType: "host"));
+        Assert.Equal(["x/0", "x/n"], ConfigText.FindValues(typed, "default", "a", ofType: "host"));
     }
 
     // ---- the file
@@ -77,7 +83,7 @@ public sealed class ConfigEditTests : IDisposable
     public void Update_WritesNothingUnusable()
     {
         const string json = """{ "hosts": [ { "name": "a" } ] }""";
-        _app.WriteConfig(json);
+        _app.WriteConfig(json, asItIs: true);
 
         Assert.Equal(400, Assert.Throws<ApiException>(() => _app.Store.Update(_ => "{ nope")).Status);
         Assert.Equal(400, Assert.Throws<ApiException>(() => _app.Store.Update(_ => """{ "hosts": [ { "name": "" } ] }""")).Status);
@@ -216,7 +222,7 @@ public sealed class ConfigEditTests : IDisposable
     [Fact]
     public async Task WritingEndpoints_RefuseOtherPages()
     {
-        _app.WriteConfig("{}");
+        _app.WriteConfig("{}", asItIs: true);
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             foreach ((string key, string? value) in _app.Settings)

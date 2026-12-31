@@ -2,11 +2,16 @@ namespace Main.Core.Common;
 
 /// <summary>
 /// Where things live. Defaults hang off the repo root; DCX_OPS_CONFIG and DCX_OPS_DATA move the config file and the
-/// data folder (used by the tests and to run a second instance next to a normal one, together with DCX_OPS_PORT).
+/// data folder, DCX_OPS_SSH the ssh folder of a config that names none (used by the tests and to run a second instance next to a normal one,
+/// together with DCX_OPS_PORT).
 /// </summary>
 public sealed class AppPaths
 {
     public const int DefaultPort = 20700;
+
+    /// <summary>The app's ssh folder when nothing says otherwise.</summary>
+    public const string UsualSshDir = "~/.dcx-ops/ssh";
+
     private const string RootMarker = "config/example.config.json";
 
     public AppPaths(IConfiguration configuration)
@@ -14,6 +19,7 @@ public sealed class AppPaths
         RepoRoot = FindRepoRoot();
         ConfigFile = Expand(configuration["DCX_OPS_CONFIG"] ?? Path.Combine(RepoRoot, "config", "local.config.json"));
         DataDir = Expand(configuration["DCX_OPS_DATA"] ?? Path.Combine(RepoRoot, ".data"));
+        DefaultSshDir = configuration["DCX_OPS_SSH"] is { Length: > 0 } sshDir ? Expand(sshDir) : UsualSshDir;
         WebRoot = Path.Combine(RepoRoot, "dcx-ops-web", "Src", "Main", "wwwroot");
     }
 
@@ -23,6 +29,9 @@ public sealed class AppPaths
 
     /// <summary>Runtime files of the app. A feature that stores something uses its own sub folder.</summary>
     public string DataDir { get; }
+
+    /// <summary>What "ssh.dir" is when the config does not say it: DCX_OPS_SSH, else <see cref="UsualSshDir"/>, where a second instance or a test would rewrite the ssh config of the real one.</summary>
+    public string DefaultSshDir { get; }
 
     public string JobsDir => Path.Combine(DataDir, "jobs");
     public string WebRoot { get; }

@@ -21,8 +21,6 @@ public sealed class ImportService(
     /// <summary>An export with many projects is a few hundred KB.</summary>
     internal const int MaxLength = 20 * 1024 * 1024;
 
-    private static readonly string DefaultSshDir = new SshConfig().Dir;
-
     private readonly SemaphoreSlim _applyLock = new(1);
 
     /// <summary>The file, and what it means for this PC with the folders that were chosen.</summary>
@@ -80,7 +78,7 @@ public sealed class ImportService(
     {
         Plan plan = await MakePlanAsync(request);
         ExportFile file = plan.File;
-        AppConfig config = ExportService.ToConfig(plan.Config);
+        AppConfig config = ToConfig(plan.Config);
         string? rootProblem = PathReporter.FindRootProblem(plan.ProjectsRoot);
         List<string> problems = [..plan.Problems];
 
@@ -145,7 +143,7 @@ public sealed class ImportService(
                 throw ApiException.Conflict(string.Join("\n", plan.Problems));
             }
 
-            SshHome home = SshHome.Of(ExportService.ToConfig(plan.Config)); // the last check that can stop it before anything is changed
+            SshHome home = SshHome.Of(ToConfig(plan.Config)); // the last check that can stop it before anything is changed
             return await ApplyAsync(plan, home, request);
         }
         finally
@@ -190,7 +188,7 @@ public sealed class ImportService(
         });
         await RunAsync("Config", () =>
         {
-            AppConfig config = ExportService.ToConfig(plan.Config);
+            AppConfig config = ToConfig(plan.Config);
             string what = $"{config.Hosts.Count} hosts, {config.Projects.Count} projects, {config.MysqlTargets.Count} databases, {(config.S3 == null ? "no S3" : "S3")}";
             if (JsonNode.DeepEquals(OwnConfig(), plan.Config))
             {
@@ -318,7 +316,7 @@ public sealed class ImportService(
         try
         {
             file = file with { Projects = file.Projects.DistinctBy(project => project.Id).ToList() };
-            exported = ExportService.ToConfig(ExportFile.Assemble(file.Config, file.Projects));
+            exported = ToConfig(ExportFile.Assemble(file.Config, file.Projects));
         }
         catch (JsonException e)
         {
@@ -330,11 +328,11 @@ public sealed class ImportService(
             : Choose(request.SshDir, null) ?? (file.HasKeys ? SuggestSshDir(exported.Ssh.Dir) : configStore.Config.Ssh.Dir);
         file = file with { Projects = PreferRepositories(file, root, review) };
         JsonObject config = ConfigPortability.Adapt(
-            KeepOwnParts(ExportFile.Assemble(file.Config, file.Projects), file, own, sshDir, root), root, sshDir, DefaultSshDir, own?["tools"] as JsonObject, OperatingSystem.IsWindows(), path => File.Exists(AppPaths.Expand(path, root)), review);
+            KeepOwnParts(ExportFile.Assemble(file.Config, file.Projects), file, own, sshDir, root), root, sshDir, paths.DefaultSshDir, own?["tools"] as JsonObject, OperatingSystem.IsWindows(), path => File.Exists(AppPaths.Expand(path, root)), review);
         IReadOnlyList<string> backupsSwitchedOff = SwitchOffBackups(config, own);
         try
         {
-            AppConfig adapted = ExportService.ToConfig(config);
+            AppConfig adapted = ToConfig(config);
             ConfigValidator.Validate(adapted, config.ToJsonString());
             foreach (ProjectConfig project in adapted.Projects)
             {
@@ -445,6 +443,14 @@ public sealed class ImportService(
         }
     }
 
+    /// <summary>As it will be read here: without "ssh.dir", the folder is the default of this instance.</summary>
+    private AppConfig ToConfig(JsonObject json)
+    {
+        AppConfig config = ExportService.ToConfig(json);
+        config.Ssh.Default = paths.DefaultSshDir;
+        return config;
+    }
+
     /// <summary>An absolute folder of the other PC means nothing here; everything else does.</summary>
     private string SuggestSshDir(string exported)
     {
@@ -453,7 +459,7 @@ public sealed class ImportService(
             return OperatingSystem.IsWindows() ? exported : exported.Replace('\\', '/');
         }
 
-        return configStore.Current.Status == EConfigStatus.Ok ? configStore.Config.Ssh.Dir : DefaultSshDir;
+        return configStore.Current.Status == EConfigStatus.Ok ? configStore.Config.Ssh.Dir : paths.DefaultSshDir;
     }
 
     /// <summary>With the definitions in it. Null without a config file, or with one that cannot be read.</summary>

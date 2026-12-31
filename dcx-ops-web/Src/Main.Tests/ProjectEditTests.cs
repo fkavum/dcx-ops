@@ -4,9 +4,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Main.Core.Common;
 using Main.Core.Config;
+using Main.Core.Processes;
 using Main.Features.Logs;
 using Main.Features.Projects;
 using Main.Features.Scripts;
+using Main.Features.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,7 +25,7 @@ public sealed class ProjectEditTests : IDisposable
     public ProjectEditTests()
     {
         _app.WriteConfig($$"""
-            { "projectsRoot": {{JsonSerializer.Serialize(_app.Root)}},
+            { "projectsRoot": {{JsonSerializer.Serialize(_app.Root)}}, "ssh": { "dir": {{JsonSerializer.Serialize(_app.FakeSshDir())}} },
               "hosts": [ { "name": "far", "address": "far.example", "user": "me" }, { "name": "git", "kind": "git", "address": "g.example", "user": "git" } ],
               "general": { "rootPath": ".", "repos": [ { "folder": "tools", "url": "u" } ] },
               "mysqlTargets": [ { "name": "shop-dev", "mode": "container", "container": "m", "host": "far", "environment": "dev" } ],
@@ -325,6 +327,18 @@ public sealed class ProjectEditTests : IDisposable
     [InlineData("""{ "name": "a", "type": "choice", "choices": ["x"], "multiple": true, "default": "x\nz" }""", "args[0].default: \"z\" is not one of the choices")]
     [InlineData("""{ "name": "a", "type": "flag", "format": "--a", "multiple": true }""", "args[0].multiple: only for text, number and choice")]
     [InlineData("""{ "name": "a", "format": "--a 'b {value}" }""", "args[0].format: a quote is not closed")]
+    [InlineData("""{ "name": "a", "type": "host", "format": "--a", "multiple": true }""", "args[0].format: must hold {value}, which stands for what is entered", "args[0].multiple: only for text, number and choice")]
+    [InlineData("""{ "name": "a", "type": "host", "default": "nowhere" }""", "args[0].default: host \"nowhere\" is not in hosts")]
+    [InlineData("""{ "name": "a", "type": "host", "default": "git" }""", "args[0].default: \"git\" is a git server; nothing can run there")]
+    [InlineData("""{ "name": "a", "type": "host", "kinds": ["local"], "default": "far" }""", "args[0].default: \"far\" is a remote host, which cannot be chosen here")]
+    [InlineData("""{ "name": "a", "type": "host", "kinds": ["remote", "git"] }""", "args[0].kinds: local or remote; nothing can run on a git server")]
+    [InlineData("""{ "name": "a", "type": "host", "kinds": ["cloud"] }""", "args[0].kinds: must be a list of local and remote")]
+    [InlineData("""{ "name": "a", "kinds": ["remote"] }""", "args[0].kinds: only for the type host")]
+    [InlineData("""{ "name": "a", "type": "choice", "list": "nowhere" }""", "args[0].list: there is no list \"nowhere\" in this project")]
+    [InlineData("""{ "name": "a", "type": "choice", "list": "x", "choices": ["y"] }""", "args[0].list: either a list of the project or choices of its own, not both")]
+    [InlineData("""{ "name": "a", "type": "host", "list": "x" }""", "args[0].list: only for the type choice")]
+    [InlineData("""{ "name": "a", "type": "secret", "variable": "A", "list": "x" }""", "args[0].list: only for the type choice")]
+    [InlineData("""{ "name": "a", "type": "flag", "format": "--a", "multiline": true }""", "args[0].multiline: only for the type secret")]
     public async Task WrongArguments_AreRefusedAtTheirField(string arg, params string[] expected) =>
         Assert.Equal(expected, await RefusedAsync("POST", "projects/shop/scripts", $$"""{ "id": "n", "path": "n.sh", "args": [ {{arg}} ] }"""));
 
@@ -412,6 +426,93 @@ public sealed class ProjectEditTests : IDisposable
         await OkAsync("PUT", "ssh/hosts/far", form);
         Assert.Equal("server", Shop.FindEnvironment("dev")!.Host);
         Assert.Contains("projects/shop/environments/dev", await UsedByAsync("ssh/hosts/server"));
+    }
+
+    [Fact]
+    public async Task AHostArgument_IsStored_Checked_AndFollowsItsHost()
+    {
+        File.WriteAllText(_app.PathOf("tool.sh"), "");
+        const string box = """{ "name": "box", "kind": "remote", "address": "box.example", "port": 22, "user": "me" }""";
+        await OkAsync("POST", "ssh/hosts", box);
+        const string args = """ "args": [ { "name": "machine", "type": "host", "format": "--on={value}", "kinds": ["remote"], "default": "box" }, { "name": "note", "default": "box" } ] """;
+        await OkAsync("POST", "projects/shop/scripts", $$"""{ "id": "tool", "path": "../tool.sh", {{args}} }""");
+        await OkAsync("POST", "general/scripts", $$"""{ "id": "check", "path": "tool.sh", {{args}} }""");
+        JsonNode stored = (await OkAsync("GET", "projects/shop"))["project"]!["scripts"]!.AsArray().Single(script => script!["id"]!.ToString() == "tool")!["args"]![0]!;
+        Assert.Equal(("host", """["remote"]"""), (stored["type"]!.ToString(), stored["kinds"]!.ToJsonString()));
+
+        // Checked for a run as for a preview.
+        Assert.EndsWith("tool.sh --on=box box", (await OkAsync("POST", "scripts/preview", """{ "project": "shop", "script": "tool" }"""))["commandLine"]!.ToString());
+        Assert.Equal("machine: host \"gone\" is not in hosts.", (await OkAsync("POST", "scripts/preview", """{ "project": "shop", "script": "tool", "args": { "machine": "gone" } }"""))["problem"]!.ToString());
+        (HttpStatusCode status, JsonObject body) = await SendAsync("POST", "scripts/run", """{ "project": "shop", "script": "tool", "args": { "machine": "git" } }""");
+        Assert.Equal((HttpStatusCode.BadRequest, "machine: \"git\" is a git server; nothing can run there."), (status, body["error"]!.ToString()));
+
+        // The text of the other argument only happens to be the same.
+        await OkAsync("PUT", "ssh/hosts/box", box.Replace("\"box\"", "\"lab\""));
+        Assert.Equal(["lab", "box"], Shop.Scripts.Single(script => script.Id == "tool").Args.Select(arg => arg.Default));
+        Assert.Equal(["lab", "box"], _app.Config.Current.Config.General.Scripts[0].Args.Select(arg => arg.Default));
+        Assert.Equal(["general/scripts/check/args/machine", "projects/shop/scripts/tool/args/machine"], await UsedByAsync("ssh/hosts/lab"));
+
+        // Written by hand: on the list of broken references.
+        _app.WriteProject("other", """{ "id": "other", "scripts": [ { "id": "s", "path": "s.sh", "args": [ { "name": "m", "type": "host", "default": "gone" } ] } ] }""");
+        Assert.Contains("projects/other/scripts/s/args/m: host \"gone\" is not in hosts", _app.Config.Current.Warnings);
+    }
+
+    [Fact]
+    public async Task AList_IsDefinedOnce_AndCheckedWhereverItIsUsed()
+    {
+        File.WriteAllText(_app.PathOf("tool.sh"), "");
+        const string list = """{ "label": "Machine kind", "choices": ["dev", "prod"], "choiceLabels": { "dev": "Development" } }""";
+        await OkAsync("PUT", "projects/shop", $$"""{ "lists": { "kind": {{list}} } }""");
+        await OkAsync("POST", "projects/shop/scripts", """
+            { "id": "tool", "path": "../tool.sh", "args": [ { "name": "kind", "type": "choice", "list": "kind", "default": "dev" }, { "name": "only", "type": "choice", "list": "kind", "multiple": true, "default": "dev\nprod" } ] }
+            """);
+
+        // Kept as it was sent, and not filled in: the form of the editor sends back what it got.
+        JsonNode script = (await OkAsync("GET", "projects/shop"))["project"]!["scripts"]!.AsArray().Single(item => item!["id"]!.ToString() == "tool")!;
+        Assert.Equal(("kind", 0), (script["args"]![0]!["list"]!.ToString(), script["args"]![0]!["choices"]!.AsArray().Count));
+        await OkAsync("PUT", "projects/shop/scripts/tool", """{ "args": [ { "name": "kind", "help": "which" }, { "name": "only" } ] }""");
+        Assert.Equal(["kind", "kind"], Shop.FindScript("tool")!.Args.Select(arg => arg.List));
+
+        Assert.EndsWith("tool.sh dev dev prod", (await OkAsync("POST", "scripts/preview", """{ "project": "shop", "script": "tool" }"""))["commandLine"]!.ToString());
+        Assert.Equal("Machine kind: \"lab\" is not one of dev, prod.", (await OkAsync("POST", "scripts/preview", """{ "project": "shop", "script": "tool", "args": { "kind": "lab" } }"""))["problem"]!.ToString());
+        (HttpStatusCode status, JsonObject body) = await SendAsync("POST", "scripts/run", """{ "project": "shop", "script": "tool", "args": { "kind": "lab" } }""");
+        Assert.Equal((HttpStatusCode.BadRequest, "Machine kind: \"lab\" is not one of dev, prod."), (status, body["error"]!.ToString()));
+
+        // A script that starts the project goes another way, with the same lists.
+        ProcessSpec start = new ServiceCommands(_app.Config.Current.Config, Shop).Script(Shop.FindScript("tool")!, new Dictionary<string, string> { ["only"] = "prod" });
+        Assert.Equal(["dev", "prod"], start.Args.TakeLast(2));
+
+        // The default must be there, and a form that switches to choices of its own lets go of the list.
+        Assert.Equal(["args[0].default: \"lab\" is not one of the choices"], await RefusedAsync("PUT", "projects/shop/scripts/tool", """{ "args": [ { "name": "kind", "default": "lab" } ] }"""));
+        await OkAsync("PUT", "projects/shop/scripts/tool?validateOnly=true", """{ "args": [ { "name": "kind", "list": null, "choices": ["dev", "lab"] } ] }""");
+
+        // General has no lists.
+        (status, body) = await SendAsync("POST", "general/scripts", """{ "id": "g", "path": "tool.sh", "args": [ { "name": "a", "type": "choice", "list": "kind" } ] }""");
+        Assert.Equal((HttpStatusCode.BadRequest, "args[0].list"), (status, body["fields"]![0]!["field"]!.ToString()));
+        Assert.StartsWith("a script of General belongs to no project, so it has no lists", body["fields"]![0]!["message"]!.ToString());
+
+        // Taken away or renamed while it is in use: refused through the API; by hand it is a problem that names script and argument.
+        (status, body) = await SendAsync("PUT", "projects/shop", $$"""{ "lists": { "machine": {{list}} } }""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("projects/shop/scripts/tool/args/kind: there is no list \"kind\" in this project", body["error"]!.ToString());
+        File.WriteAllText(_app.ProjectPath("shop"), ShopText.Replace("\"lists\"", "\"listsBefore\""));
+        Assert.Contains("projects/shop/scripts/tool/args/kind: there is no list \"kind\" in this project", _app.Config.Current.Warnings);
+        Assert.Equal("kind: there is no list \"kind\" in this project.", (await OkAsync("POST", "scripts/preview", """{ "project": "shop", "script": "tool" }"""))["problem"]!.ToString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync("POST", "scripts/run", """{ "project": "shop", "script": "tool" }""")).Status);
+    }
+
+    [Theory]
+    [InlineData(""" "x": { "choices": ["a"] } """)]
+    [InlineData(""" "x": { "choices": [] } """, "lists.x.choices: enter at least one choice", "scripts[0].args[0].list: the list \"x\" has no choices")]
+    [InlineData(""" "x": null """, "lists.x.choices: enter at least one choice", "scripts[0].args[0].list: the list \"x\" has no choices")]
+    [InlineData(""" "x": { "choices": null, "choiceLabels": null } """, "lists.x.choices: enter at least one choice", "scripts[0].args[0].list: the list \"x\" has no choices")]
+    [InlineData(""" "x": { "choices": ["a", "", "a"], "choiceLabels": { "b": "B" } } """, "lists.x.choices[1]: enter a value", "lists.x.choices[2]: \"a\" is there twice", "lists.x.choiceLabels: \"b\" is not one of the choices")]
+    [InlineData(""" "x": { "choices": ["b"] }, "Not Good": { "choices": ["a"] } """, "lists.Not Good: the id of a list may only hold lowercase letters, digits and dashes", "scripts[0].args[0].default: \"a\" is not one of the choices")]
+    public void ListsWrittenByHand_AreChecked(string lists, params string[] expected)
+    {
+        _app.WriteProject("other", $$"""{ "id": "other", "lists": { {{lists}} }, "scripts": [ { "id": "s", "path": "s.sh", "args": [ { "name": "a", "type": "choice", "list": "x", "default": "a" } ] } ] }""");
+        Assert.Equal(EProjectFileState.Ok, _app.Config.Current.ProjectFiles.Single(file => file.Id == "other").State);
+        Assert.Equal(expected, _app.Config.Current.Issues["other"].Select(issue => $"{issue.Path}: {issue.Message}"));
     }
 
     [Fact]

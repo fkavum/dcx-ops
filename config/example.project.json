@@ -110,6 +110,11 @@
   // How the whole project is stopped, after the app's own jobs. Without it: every service on its own.
   "stop": { "kind": "script", "script": "stop", "freePorts": false, "note": "The database keeps running, unless you choose otherwise below." },
 
+  // Dropdowns that several scripts have, by id (lowercase letters, digits, dashes). An argument takes one with "list". Edited here, not on a page.
+  "lists": {
+    "machine-kind": { "label": "Machine kind", "choices": ["dev", "prod"], "choiceLabels": { "dev": "Development", "prod": "Production" } }
+  },
+
   "scripts": [
     {
       "id": "run-all", // unique within the project
@@ -118,7 +123,7 @@
       "path": "tools/run-all.sh",
       "windowsPath": "tools/run-all.cmd", // used instead of "path" on Windows
       "args": [
-        // Each entry is one field of the run form, passed in this order. type: text (default) | number | choice | flag |
+        // Each entry is one field of the run form, passed in this order. type: text (default) | number | choice | host | flag |
         // extra (free text, may be several arguments) | fixed (always passes "format", no field) | secret.
         // {projectsRoot} in format, default or choices, and in "env", becomes the projects folder of the machine it runs on.
         { "name": "windows", "type": "choice", "choices": ["auto", "tabs", "panes"], "format": "--windows={value}", "default": "auto" },
@@ -150,8 +155,14 @@
         { "name": "channel", "type": "choice", "format": "--channel {value}", "choices": ["beta", "stable"], "choiceLabels": { "beta": "Testers", "stable": "Everybody" } },
         // "multiple": several values. With a separator --only=web,api, without one --only=web --only=api.
         { "name": "only", "type": "choice", "format": "--only={value}", "choices": ["web", "api", "game"], "multiple": true, "separator": "," },
+        // "list": the choices are those of "lists" above, instead of "choices" and "choiceLabels". Without a "label", that of the list.
+        { "name": "kind", "type": "choice", "list": "machine-kind", "format": "--kind={value}", "default": "dev" },
+        // "host": a dropdown with the hosts of the main config; passes the name. "kinds": local, remote; default both, never git.
+        { "name": "machine", "type": "host", "format": "--machine={value}", "kinds": ["remote"], "default": "build-box" },
         // "secret": a masked field, given to the script as this environment variable. Never stored, so it has no default.
         { "name": "signing password", "type": "secret", "variable": "SIGNING_PASSWORD", "help": "empty: the script asks" },
+        // "multiline": a text with line breaks. The form has a larger field, which also reads a file.
+        { "name": "deploy key", "type": "secret", "variable": "DEPLOY_KEY", "multiline": true, "help": "a private key; empty: the usual one" },
         { "name": "more", "type": "extra", "help": "passed on; split like in a shell, quotes work" }
       ],
       "env": { "RELEASE_TOKEN": "abc" } // values are masked in the UI

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Main.Core.Common;
 using Main.Core.Config;
 using Main.Core.Processes;
@@ -50,6 +52,7 @@ public sealed class TestApp : IDisposable
     {
         ["DCX_OPS_CONFIG"] = Path.Combine(Root, "local.config.json"),
         ["DCX_OPS_DATA"] = Path.Combine(Root, "data"),
+        ["DCX_OPS_SSH"] = Path.Combine(Root, "default-ssh"), // never the folder of the person who runs the tests
         ["DCX_OPS_BACKGROUND"] = "off", // a test that wants it says so
     };
 
@@ -61,7 +64,28 @@ public sealed class TestApp : IDisposable
         return jobs;
     }
 
-    public void WriteConfig(string json) => File.WriteAllText(Paths.ConfigFile, json);
+    /// <summary>With an "ssh.dir" of its own when it names none.</summary>
+    /// <param name="asItIs">For a test that is about the text of the file.</param>
+    public void WriteConfig(string json, bool asItIs = false) => File.WriteAllText(Paths.ConfigFile, asItIs ? json : WithSshDir(json));
+
+    private string WithSshDir(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) is not JsonObject config || config.ContainsKey("ssh"))
+            {
+                return json;
+            }
+
+            string section = new JsonObject { ["dir"] = PathOf("ssh-home") }.ToJsonString();
+            int start = json.IndexOf('{') + 1;
+            return $"{json[..start]} \"ssh\": {section}{(config.Count == 0 ? "" : ",")}{json[start..]}";
+        }
+        catch (JsonException)
+        {
+            return json; // a test about a broken file
+        }
+    }
 
     /// <summary>A project in a file of its own, as the config folder has them. The main file must name it.</summary>
     public void WriteProject(string id, string json)

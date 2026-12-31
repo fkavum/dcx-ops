@@ -1,6 +1,8 @@
-import { Checkbox, MultiSelect, Select, Textarea, TextInput } from '@mantine/core'
+import { Checkbox, MultiSelect, Select, Text, Textarea, TextInput, type SelectProps } from '@mantine/core'
+import { useConfig } from '../../api/hooks'
 import type { ScriptArgConfig } from '../../api/types'
 import { SecretInput } from '../../components/SecretInput'
+import { SecretTextarea } from '../../components/SecretTextarea'
 
 interface ArgFieldProps {
   arg: ScriptArgConfig
@@ -26,6 +28,14 @@ export function ArgField({ arg, value, onChange }: ArgFieldProps) {
     )
   }
 
+  if (arg.type === 'host') {
+    return <HostSelect {...common} kinds={arg.kinds} value={value || null} clearable={!arg.required} placeholder="not set" onChange={(item) => onChange(item ?? '')} />
+  }
+
+  if (arg.type === 'secret' && arg.multiline) {
+    return <SecretTextarea {...common} value={value} placeholder={arg.required ? undefined : 'not set'} onChange={onChange} />
+  }
+
   if (arg.type === 'secret') {
     return <SecretInput {...common} value={value} placeholder={arg.required ? undefined : 'not set'} onChange={(event) => onChange(event.currentTarget.value)} />
   }
@@ -35,5 +45,25 @@ export function ArgField({ arg, value, onChange }: ArgFieldProps) {
     <Textarea {...input} autosize minRows={1} maxRows={8} placeholder="one on each line" onChange={(event) => onChange(event.currentTarget.value)} />
   ) : (
     <TextInput {...input} inputMode={arg.type === 'number' ? 'decimal' : undefined} onChange={(event) => onChange(event.currentTarget.value)} />
+  )
+}
+
+/** The hosts of the config where something can run; the backend checks the same (ScriptArgConfig.HostsOf). */
+function HostSelect({ kinds, ...select }: SelectProps & Pick<ScriptArgConfig, 'kinds'>) {
+  const hosts = (useConfig().data?.config.hosts ?? []).filter(({ kind }) => kind !== 'git' && (kinds.length === 0 || kinds.includes(kind)))
+  return (
+    <Select
+      {...select}
+      data={hosts.map(({ name }) => name)}
+      renderOption={({ option }) => (
+        <div>
+          <Text fz="xs">{option.label}</Text>
+          <Text fz="xs" c="dimmed">
+            {hosts.find(({ name }) => name === option.value)?.description}
+          </Text>
+        </div>
+      )}
+      nothingFoundMessage="No such host in General / Hosts / SSH"
+    />
   )
 }

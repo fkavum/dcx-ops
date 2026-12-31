@@ -1,4 +1,5 @@
 import { TextInput, type TextInputProps } from '@mantine/core'
+import { notKept } from './notKept'
 
 // A field of the type "password" makes the browser offer to save what is in it. Firefox keeps the text of other fields to restore a tab, so there it
 // is the better choice; everywhere else the text is only drawn as dots.
@@ -11,13 +12,7 @@ export function SecretInput(props: TextInputProps) {
       {...props}
       type={drawsDots ? 'text' : 'password'}
       classNames={{ input: 'secret-input' }}
-      autoComplete="off"
-      autoCapitalize="off"
-      autoCorrect="off"
-      spellCheck={false}
-      data-1p-ignore
-      data-lpignore="true"
-      data-bwignore
+      {...notKept}
     />
   )
 }

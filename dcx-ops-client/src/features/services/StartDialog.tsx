@@ -2,7 +2,7 @@ import { Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { ProjectConfig, StartModeConfig } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
-import { maskSecrets } from '../scripts/api'
+import { maskSecrets, withLists } from '../scripts/api'
 import { useStart } from './api'
 import { ArgFields } from './ArgFields'
 import { CommandPreview } from './edit/CommandPreview'
@@ -32,7 +32,7 @@ function Body({ project, mode, onClose }: { project: ProjectConfig; mode: StartM
 
   return (
     <Stack gap="sm">
-      <ArgFields args={args} values={values} onChange={setValues} />
+      <ArgFields args={withLists(args, project.lists)} values={values} onChange={setValues} />
       <CommandPreview project={project.id} title={mode.start ? 'This runs' : 'This runs, one after the other'} request={{ mode: mode.id, args: maskSecrets(args, values) }} />
       {mode.start?.ownTerminal && (
         <Text c="dimmed" fz="xs">

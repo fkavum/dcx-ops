@@ -78,9 +78,9 @@ A server's key proves which machine it is. The app compares what the server show
 
 Per key: copy the public key, **Export…** (copies the files, unchanged, to a folder; the private one readable only by you), and under More
 make default, rename, delete. Hosts follow a rename. A key that a host uses cannot be deleted. A host that is used in the config
-cannot be removed; the message lists where; renaming a host changes those places too.
+cannot be removed; the message lists where; renaming a host changes those places too (also the default of a script's argument of the type `host`).
 
-The files are in `ssh.dir` (default `~/.dcx-ops/ssh`): `config`, `known_hosts`, and `<name>` and `<name>.pub` per key. Names: letters,
+The files are in `ssh.dir` (default `~/.dcx-ops/ssh`, or what `DCX_OPS_SSH` says when the app starts; `ssh.dir` in the config wins): `config`, `known_hosts`, and `<name>` and `<name>.pub` per key. Names: letters,
 digits, `_`, `-`. A pair put there by hand shows up as well; so does `id_dcx_ops`, the only key of earlier versions.
 `config` is written from `hosts` in the app config; after editing `hosts` by hand, the page offers "Update ssh config". Do not edit
 it by hand.

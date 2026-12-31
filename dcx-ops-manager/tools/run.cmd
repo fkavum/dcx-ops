@@ -4,7 +4,7 @@ rem usage: run.cmd [--dev] [--rebuild] [--no-open]
 rem   --dev      development mode: Vite with hot reload on 20720 (own window), self test buttons
 rem   --rebuild  build the client even when nothing changed
 rem   --no-open  do not open the browser
-rem environment: DCX_OPS_PORT, DCX_OPS_CONFIG, DCX_OPS_DATA, DCX_OPS_CLIENT_PORT (see run.sh --help)
+rem environment: DCX_OPS_PORT, DCX_OPS_CONFIG, DCX_OPS_DATA, DCX_OPS_SSH, DCX_OPS_CLIENT_PORT (see run.sh --help)
 setlocal
 
 set DEV=0

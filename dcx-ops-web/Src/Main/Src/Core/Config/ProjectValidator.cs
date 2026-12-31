@@ -156,6 +156,17 @@ public sealed partial class ProjectValidator
             CheckLogAlert(root.Item("logAlerts", i, $"logAlerts/{project.LogAlerts[i].Name}"), project, project.LogAlerts[i]);
         }
 
+        foreach ((string id, ChoiceListConfig list) in project.Lists)
+        {
+            At at = new($"lists.{id}", $"lists/{id}");
+            if (!ProjectIdPattern().IsMatch(id))
+            {
+                Error(at, "the id of a list may only hold lowercase letters, digits and dashes");
+            }
+
+            CheckChoices(at, list.Choices, list.ChoiceLabels);
+        }
+
         CheckScripts(root, project.Scripts);
         for (int i = 0; i < project.Databases.Count; i++)
         {
@@ -593,6 +604,25 @@ public sealed partial class ProjectValidator
             Error(at.Field("variable"), "only for the type secret");
         }
 
+        if (arg.Multiline)
+        {
+            Error(at.Field("multiline"), "only for the type secret");
+        }
+
+        if (!string.IsNullOrEmpty(arg.List) && arg.Type != EScriptArgType.Choice)
+        {
+            Error(at.Field("list"), "only for the type choice");
+        }
+
+        if (arg.Kinds.Count > 0 && arg.Type != EScriptArgType.Host)
+        {
+            Error(at.Field("kinds"), "only for the type host");
+        }
+        else if (arg.Kinds.Contains(EHostKind.Git))
+        {
+            Error(at.Field("kinds"), "local or remote; nothing can run on a git server");
+        }
+
         bool hasValue = arg.Format.Contains(ScriptArgConfig.ValueToken);
         if (arg.Type is EScriptArgType.Flag or EScriptArgType.Fixed)
         {
@@ -618,7 +648,7 @@ public sealed partial class ProjectValidator
 
         if (arg.Type == EScriptArgType.Choice)
         {
-            CheckChoices(at, arg);
+            CheckOffer(at, arg);
         }
         else if (arg.Type == EScriptArgType.Number && arg.Min > arg.Max)
         {
@@ -636,11 +666,22 @@ public sealed partial class ProjectValidator
             case EScriptArgType.Flag when arg.Default is not ("true" or "false"):
                 Error(at.Field("default"), "true or false");
                 break;
-            case EScriptArgType.Choice when defaults.FirstOrDefault(value => !arg.Choices.Contains(value)) is { } unknown:
+            case EScriptArgType.Choice when FindListProblem(arg, Lists) == null && defaults.FirstOrDefault(value => !arg.ChoicesOf(Lists).Contains(value)) is { } unknown:
                 Error(at.Field("default"), $"\"{unknown}\" is not one of the choices");
                 break;
             case EScriptArgType.Number when defaults.Select(value => FindNumberProblem(arg, value)).FirstOrDefault(problem => problem != null) is { } problem:
                 Error(at.Field("default"), problem);
+                break;
+            case EScriptArgType.Host when FindHostProblem(arg, _config.Hosts, arg.Default) is { } unusable:
+                if (_config.FindHost(arg.Default) == null)
+                {
+                    Reference(at.Field("default"), unusable);
+                }
+                else
+                {
+                    Error(at.Field("default"), unusable);
+                }
+
                 break;
         }
     }
@@ -683,28 +724,74 @@ public sealed partial class ProjectValidator
         {
             Error(at.Field("multiple"), "only for text, number and choice");
         }
+
+        if (arg.Kinds.Count > 0)
+        {
+            Error(at.Field("kinds"), "only for the type host");
+        }
+
+        if (!string.IsNullOrEmpty(arg.List))
+        {
+            Error(at.Field("list"), "only for the type choice");
+        }
     }
 
-    private void CheckChoices(At at, ScriptArgConfig arg)
+    /// <summary>General has none.</summary>
+    private Dictionary<string, ChoiceListConfig> Lists => _project?.Lists ?? [];
+
+    /// <summary>What a dropdown offers: choices of its own, or a list of the project.</summary>
+    private void CheckOffer(At at, ScriptArgConfig arg)
     {
-        if (arg.Choices.Count == 0)
+        if (string.IsNullOrEmpty(arg.List))
+        {
+            CheckChoices(at, arg.Choices, arg.ChoiceLabels);
+        }
+        else if (arg.Choices.Count > 0 || arg.ChoiceLabels.Count > 0)
+        {
+            Error(at.Field("list"), "either a list of the project or choices of its own, not both");
+        }
+        else if (_project == null)
+        {
+            Error(at.Field("list"), "a script of General belongs to no project, so it has no lists. Enter the choices here");
+        }
+        else if (FindListProblem(arg, Lists) is { } problem)
+        {
+            if (Lists.ContainsKey(arg.List))
+            {
+                Error(at.Field("list"), problem);
+            }
+            else
+            {
+                Reference(at.Field("list"), problem);
+            }
+        }
+    }
+
+    /// <summary>Null when the argument has no list, or one with something to choose.</summary>
+    public static string? FindListProblem(ScriptArgConfig arg, IReadOnlyDictionary<string, ChoiceListConfig> lists) => string.IsNullOrEmpty(arg.List) ? null
+        : !lists.TryGetValue(arg.List, out ChoiceListConfig? list) ? $"there is no list \"{arg.List}\" in this project"
+        : list.Choices.Count == 0 ? $"the list \"{arg.List}\" has no choices" : null;
+
+    private void CheckChoices(At at, List<string> choices, Dictionary<string, string> labels)
+    {
+        if (choices.Count == 0)
         {
             Error(at.Field("choices"), "enter at least one choice");
         }
 
-        for (int i = 0; i < arg.Choices.Count; i++)
+        for (int i = 0; i < choices.Count; i++)
         {
-            if (string.IsNullOrWhiteSpace(arg.Choices[i]))
+            if (string.IsNullOrWhiteSpace(choices[i]))
             {
                 Error(at.Index("choices", i), "enter a value");
             }
-            else if (arg.Choices.IndexOf(arg.Choices[i]) < i)
+            else if (choices.IndexOf(choices[i]) < i)
             {
-                Error(at.Index("choices", i), $"\"{arg.Choices[i]}\" is there twice");
+                Error(at.Index("choices", i), $"\"{choices[i]}\" is there twice");
             }
         }
 
-        foreach (string value in arg.ChoiceLabels.Keys.Where(value => !arg.Choices.Contains(value)))
+        foreach (string value in labels.Keys.Where(value => !choices.Contains(value)))
         {
             Error(at.Field("choiceLabels"), $"\"{value}\" is not one of the choices");
         }
@@ -721,6 +808,19 @@ public sealed partial class ProjectValidator
 
         return number < arg.Min ? string.Create(CultureInfo.InvariantCulture, $"must be at least {arg.Min}")
             : number > arg.Max ? string.Create(CultureInfo.InvariantCulture, $"must be at most {arg.Max}") : null;
+    }
+
+    /// <summary>Null when it is the name of a host that the argument takes.</summary>
+    public static string? FindHostProblem(ScriptArgConfig arg, IReadOnlyList<HostConfig> hosts, string value)
+    {
+        if (arg.HostsOf(hosts).Any(host => host.Name == value))
+        {
+            return null;
+        }
+
+        return hosts.FirstOrDefault(host => host.Name == value) is not { } other ? $"host \"{value}\" is not in hosts"
+            : other.Kind == EHostKind.Git ? $"\"{value}\" is a git server; nothing can run there"
+            : $"\"{value}\" is a {(other.Kind == EHostKind.Local ? "local" : "remote")} host, which cannot be chosen here";
     }
 
     // ---- repositories

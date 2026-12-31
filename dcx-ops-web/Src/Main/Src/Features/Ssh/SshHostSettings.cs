@@ -43,8 +43,8 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, 
             files.Main = ConfigText.SetSection(text, "hosts", hosts);
             if (original != null && original != host.Name)
             {
-                files.Main = ConfigText.ReplaceValues(files.Main, "host", original, host.Name!);
-                files.ChangeProjects((_, project) => ConfigText.ReplaceValues(project, "host", original, host.Name!));
+                files.Main = Rename(files.Main, original, host.Name!);
+                files.ChangeProjects((_, project) => Rename(project, original, host.Name!));
             }
         }, result =>
         {
@@ -74,10 +74,10 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, 
         {
             JsonArray hosts = ConfigText.GetSection(files.Main, "hosts") as JsonArray ?? new JsonArray();
             JsonObject entry = Require(hosts, name);
-            List<string> users = [..ConfigText.FindValues(files.Main, "host", name)];
+            List<string> users = [..FindUsers(files.Main, name)];
             files.ChangeProjects((id, project) =>
             {
-                users.AddRange(ConfigText.FindValues(project, "host", name).Select(where => $"projects/{id}/{where}"));
+                users.AddRange(FindUsers(project, name).Select(where => $"projects/{id}/{where}"));
                 return project;
             });
             if (users.Count > 0)
@@ -91,6 +91,14 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, 
         });
         await folder.WriteConfigAsync();
     }
+
+    // A host is named in every "host", and as the default of a script's argument of the type host.
+
+    private static string Rename(string json, string from, string to) =>
+        ConfigText.ReplaceValues(ConfigText.ReplaceValues(json, "host", from, to), "default", from, to, ofType: "host");
+
+    private static IEnumerable<string> FindUsers(string json, string name) =>
+        ConfigText.FindValues(json, "host", name).Concat(ConfigText.FindValues(json, "default", name, ofType: "host"));
 
     private static HostForm Clean(HostForm form)
     {

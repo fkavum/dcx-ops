@@ -4,9 +4,13 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using Main.Core.Common;
+using Main.Core.Config;
 using Main.Features.Jobs;
+using Main.Features.Ssh;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Main.Tests;
 
@@ -45,6 +49,31 @@ public sealed class ApiTests : IDisposable
 
         Assert.Contains("\"status\":\"ok\"", json);
         Assert.DoesNotContain("pw-1", json);
+    }
+
+    /// <summary>~/.dcx-ops/ssh is that of the person who runs the tests, and a change of a host rewrites the ssh config.</summary>
+    [Fact]
+    public async Task WithoutAnSshDir_TheFolderIsThatOfTheTest_NeverTheRealOne()
+    {
+        IConfigStore store = _factory.Services.GetRequiredService<IConfigStore>();
+        string folder = _files.PathOf("default-ssh");
+        Assert.Equal(folder, SshHome.Of(store.Config).Dir); // no file
+        _files.WriteConfig("{ broken", asItIs: true);
+        Assert.Equal(folder, SshHome.Of(store.Config).Dir);
+        _files.WriteConfig("""{ "ssh": { "dir": null } }""", asItIs: true);
+        Assert.Equal(folder, SshHome.Of(store.Config).Dir);
+        _files.WriteConfig($$"""{ "ssh": { "dir": "{{_files.PathOf("own")}}" } }""", asItIs: true);
+        Assert.Equal(_files.PathOf("own"), SshHome.Of(store.Config).Dir); // what the config says wins
+        _files.WriteConfig("{}", asItIs: true);
+        Assert.Equal(folder, SshHome.Of(store.Config).Dir);
+
+        HttpResponseMessage saved = await _factory.CreateClient().PostAsJsonAsync("/api/ssh/hosts", new { name = "box", kind = "remote", address = "box.example", port = 22, user = "me" });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("Host box", File.ReadAllText(Path.Combine(folder, "config")));
+        Assert.DoesNotContain("\"ssh\"", File.ReadAllText(_files.Paths.ConfigFile));
+
+        // Outside the tests nothing is different.
+        Assert.Equal("~/.dcx-ops/ssh", new AppPaths(new ConfigurationBuilder().Build()).DefaultSshDir);
     }
 
     [Fact]

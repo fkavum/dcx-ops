@@ -1,6 +1,7 @@
 import { ActionIcon, Badge, Button, Checkbox, Code, Group, Input, Menu, Select, SimpleGrid, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { useState, type ReactNode } from 'react'
-import type { ArgumentPreview } from './api'
+import type { ChoiceListConfig, HostKind } from '../../api/types'
+import { withLists, type ArgumentPreview } from './api'
 import { ArgField } from './ArgField'
 import { ChoicesField } from './ChoicesField'
 import { toScript, type ArgDraft, type ScriptDraft } from './draft'
@@ -8,6 +9,8 @@ import { argTypes, followName, formatFor, formatKinds, readFormat, takesSeveral,
 
 interface ArgumentCardProps {
   script: ScriptDraft
+  /** Of the project; General has none. */
+  lists: Record<string, ChoiceListConfig>
   index: number
   preview?: ArgumentPreview
   handle: ReactNode
@@ -21,7 +24,7 @@ interface ArgumentCardProps {
 }
 
 /** One argument: a line that says what it does to the command, and below it everything about it. */
-export function ArgumentCard({ script, index, preview, handle, opened, onToggle, onChange, onDuplicate, onRemove, errorOf }: ArgumentCardProps) {
+export function ArgumentCard({ script, lists, index, preview, handle, opened, onToggle, onChange, onDuplicate, onRemove, errorOf }: ArgumentCardProps) {
   const arg = script.args[index]
   const problem = errorOf()
   return (
@@ -49,14 +52,14 @@ export function ArgumentCard({ script, index, preview, handle, opened, onToggle,
           </Menu.Dropdown>
         </Menu>
       </div>
-      {opened && <ArgumentFields script={script} index={index} preview={preview} onChange={onChange} errorOf={errorOf} />}
+      {opened && <ArgumentFields script={script} lists={lists} index={index} preview={preview} onChange={onChange} errorOf={errorOf} />}
     </div>
   )
 }
 
 const text = (value: string | null) => ({ value: value ?? '', autoComplete: 'off', spellCheck: false })
 
-function ArgumentFields({ script, index, preview, onChange, errorOf }: Pick<ArgumentCardProps, 'script' | 'index' | 'preview' | 'onChange' | 'errorOf'>) {
+function ArgumentFields({ script, lists, index, preview, onChange, errorOf }: Pick<ArgumentCardProps, 'script' | 'lists' | 'index' | 'preview' | 'onChange' | 'errorOf'>) {
   const arg = script.args[index]
   const [showsMore, setShowsMore] = useState(!!arg.label)
   const { kind } = readFormat(arg.format)
@@ -97,13 +100,46 @@ function ArgumentFields({ script, index, preview, onChange, errorOf }: Pick<Argu
         />
       </SimpleGrid>
 
-      {arg.type === 'choice' && (
+      {arg.type === 'choice' && (arg.list || Object.keys(lists).length > 0) && (
+        <Select
+          label="Choices from"
+          description={arg.list ? (lists[arg.list]?.choices.join(', ') ?? undefined) : 'A list is shared by all scripts of the project; it is changed in the file of the project ("lists")'}
+          allowDeselect={false}
+          data={[
+            { value: '', label: 'Its own, entered here' },
+            ...Object.entries(lists).map(([id, { label }]) => ({ value: id, label: label ? `The list “${label}” (${id})` : `The list ${id}` })),
+            // Taken out of the file by hand: still shown, so that it can be exchanged.
+            ...(arg.list && !lists[arg.list] ? [{ value: arg.list, label: `${arg.list} (not there)` }] : []),
+          ]}
+          value={arg.list ?? ''}
+          error={errorOf('list')}
+          onChange={(list) => onChange({ list: list || null, default: null })}
+        />
+      )}
+
+      {arg.type === 'choice' && !arg.list && (
         <ChoicesField
           id={`choices of ${arg.key}`}
           choices={arg.choices}
           onChange={(choices) => onChange({ choices })}
           error={errorOf('choices')}
           errorOf={(choice) => errorOf(`choices[${choice}]`)}
+        />
+      )}
+
+      {arg.type === 'host' && (
+        <Select
+          label="Hosts to choose from"
+          description="The list is that of General / Hosts / SSH, without git servers"
+          allowDeselect={false}
+          data={[
+            { value: '', label: 'This PC and the remote ones' },
+            { value: 'remote', label: 'Only remote ones' },
+            { value: 'local', label: 'Only this PC' },
+          ]}
+          value={arg.kinds.length === 1 ? arg.kinds[0] : ''}
+          error={errorOf('kinds')}
+          onChange={(kind) => onChange({ kinds: kind ? [kind as HostKind] : [], default: null })}
         />
       )}
 
@@ -114,6 +150,13 @@ function ArgumentFields({ script, index, preview, onChange, errorOf }: Pick<Argu
             The script reads <Code>{`$${arg.variable || 'BUILD_PASSWORD'}`}</Code>. The value is not on the command line, not in a file and not in the list of runs, so every run asks for it again.
             Left empty, the variable is not set at all. A script that then asks by itself works both ways: fill it in here, or, for one inside screen, answer with “Send input” below its output.
           </Text>
+          <Checkbox
+            label="Several lines"
+            description="A larger field that also reads a file, e.g. for a private key"
+            checked={arg.multiline}
+            error={errorOf('multiline')}
+            onChange={(event) => onChange({ multiline: event.currentTarget.checked })}
+          />
         </>
       ) : (
         <>
@@ -180,7 +223,7 @@ function ArgumentFields({ script, index, preview, onChange, errorOf }: Pick<Argu
             <div>
               <ArgField
                 // The same input as in the run form, so a default can only be what can be entered there.
-                arg={{ ...toScript(script).args[index], label: arg.type === 'flag' ? 'On by default' : 'Default', help: null, required: false }}
+                arg={{ ...withLists(toScript(script).args, lists)[index], label: arg.type === 'flag' ? 'On by default' : 'Default', help: null, required: false }}
                 value={arg.default ?? ''}
                 onChange={(value) => onChange({ default: value })}
               />
@@ -196,7 +239,7 @@ function ArgumentFields({ script, index, preview, onChange, errorOf }: Pick<Argu
               </Button>
             )}
           </Group>
-          {showsMore && <TextInput label="Label" description="Shown instead of the name" placeholder={arg.name} {...text(arg.label)} onChange={(event) => onChange({ label: event.currentTarget.value })} />}
+          {showsMore && <TextInput label="Label" description="Shown instead of the name" placeholder={(arg.type === 'choice' && arg.list && lists[arg.list]?.label) || arg.name} {...text(arg.label)} onChange={(event) => onChange({ label: event.currentTarget.value })} />}
         </>
       )}
     </Stack>

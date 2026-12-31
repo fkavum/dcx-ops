@@ -28,7 +28,7 @@ The list in the main file, in the order of the tabs:
 
 C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brackets; without one it is null or empty.
 
-**ProjectConfig**: `id`, `name` [the id], `description`, `rootPath` (relative to `projectsRoot`), `environments`, `services`, `modes`, `stop`, `scripts`, `logAlerts`,
+**ProjectConfig**: `id`, `name` [the id], `description`, `rootPath` (relative to `projectsRoot`), `environments`, `services`, `modes`, `stop`, `lists`, `scripts`, `logAlerts`,
 `databases` (names of `mysqlTargets`), `repos`, `sharedRepos` (folders of repositories listed elsewhere).
 
 **EnvironmentConfig**, key `name`
@@ -85,16 +85,24 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 | `env` | secret |
 | `args` | **ScriptArgConfig**, key `name`, passed in this order |
 
-**ScriptArgConfig**: `name`, `label` [name], `help`, `type` [`text`], `format` [`{value}`], `required`, `default`, `choices`, `choiceLabels`, `multiple` [false], `separator`, `min`, `max`, `variable`
+**ScriptArgConfig**: `name`, `label` [name], `help`, `type` [`text`], `format` [`{value}`], `required`, `default`, `choices`, `choiceLabels`, `multiple` [false], `separator`, `min`, `max`, `variable`, `kinds`, `list`, `multiline` [false]
 
 | `type` | `format` | |
 |---|---|---|
 | `text`, `extra` | must hold `{value}` | `extra` is split like a shell does, each word gets the format |
 | `number` | must hold `{value}` | `.` for decimals; between `min` and `max` |
-| `choice` | must hold `{value}` | `choices` must not be empty, `default` is one of them |
+| `choice` | must hold `{value}` | `choices` must not be empty, `default` is one of them. Instead of `choices` and `choiceLabels`: `list`, the id of one of the `lists` of the project |
+| `host` | must hold `{value}` | the name of one of `hosts` of the main file. `kinds`: a list of `local` and `remote`, only these; empty: both, never `git`. `default` is one of them. See [scripts.md](scripts.md#hosts-as-an-argument) |
 | `flag` | the argument passed when on | `default` is `"true"` or `"false"` (all values are texts). "Dry run by default" is a flag with default `"true"` |
 | `fixed` | always passed | no field in the form |
-| `secret` | not used | `variable` is the environment variable that gets the value: a legal name, not one of the shell or this app (`PATH`, `BASH…`, `DCX_OPS_…`), and in no other secret or `env` of the script. No `default`: it is never stored. See [scripts.md](scripts.md#secrets) |
+| `secret` | not used | `variable` is the environment variable that gets the value: a legal name, not one of the shell or this app (`PATH`, `BASH…`, `DCX_OPS_…`), and in no other secret or `env` of the script. No `default`: it is never stored. `multiline`: a text with line breaks. See [scripts.md](scripts.md#secrets) |
+
+**ChoiceListConfig**, in `lists` of a project by its id (lowercase letters, digits, `-`): `label`, `choices`, `choiceLabels`. A dropdown for all scripts of the project, see [scripts.md](scripts.md#lists-a-dropdown-for-several-scripts):
+
+```json
+"lists": { "machine-kind": { "label": "Machine kind", "choices": ["dev", "prod"], "choiceLabels": { "dev": "Development" } } },
+"scripts": [ { "id": "check", "path": "check.sh", "args": [ { "name": "kind", "type": "choice", "list": "machine-kind", "format": "--kind={value}", "default": "dev" } ] } ]
+```
 
 **NotifyConfig** (`notify`; not there: off): `enabled` [false], `channels` (names; none: all), see [notifications.md](notifications.md#settings-in-the-config).
 
@@ -142,9 +150,9 @@ A launcher is a script that can start all services, normally in terminal windows
 Unique within their list; environments whatever the case. An empty or repeated one in a file makes the definition unusable (`state: invalid`).
 
 **A new name is followed**: environment (services, scripts, log alerts, databases of the project), service (`scripts[].service`, log alerts), log source (log alerts), mode (`services[].start`), script (`modes`, `stop`),
-argument (`omitArgs`), repository folder (`sharedRepos` of every project), host (every project, and MySQL targets), notification channel (every `notify`). A database that another project
+argument (`omitArgs`), repository folder (`sharedRepos` of every project), host (every project, also as the `default` of an argument of the type `host`, General, and MySQL targets), notification channel (every `notify`). A database that another project
 with an environment of the same name lists too keeps its environment. A new **project id** renames its file in the config folder; earlier jobs and remote
-runs stay under the old id.
+runs stay under the old id. The id of one of the `lists` is **not** followed: change it in the arguments, too.
 
 **What is in use cannot be removed** (409, `usedBy`): an environment with containers, ports or logs of a service, scripts, log alerts or databases; a service that scripts or log alerts name; a log source that a log alert names; a
 mode that services start in; a script that a mode or `stop` runs; a repository in `sharedRepos`; a project whose repositories others share; a host. `local` never.
@@ -178,7 +186,7 @@ Below `/api`. JSON in camelCase. All answers mask secrets.
 | `PUT {list}` | `{"order": ["b", "a"]}` | every key once; of environments with `local`, also when the file does not name it. For `scripts` also `"groups": {"a": "Release", "b": null}`: new groups of some of them, in the same step |
 | `POST {list}/{key}/duplicate` | `{"id": "copy", …}` | a copy right behind it; the key and what else is different |
 | `PUT` / `DELETE …/stop`, `…/services/{name}/stop`, `…/modes/{id}/start` | fields | objects that are not in a list |
-| `PUT /api/projects/{id}`, `PUT /api/general` | fields | of the project itself: `id`, `name`, `description`, `rootPath`, `databases`, `sharedRepos`; of General: `rootPath` |
+| `PUT /api/projects/{id}`, `PUT /api/general` | fields | of the project itself: `id`, `name`, `description`, `rootPath`, `databases`, `sharedRepos`, `lists` (replaced as a whole); of General: `rootPath` |
 
 - **Of an object only the fields that are sent change.** `null` or `""` removes one, so the default counts. That goes for objects inside (`command`, `launcher`), too.
 - **A list that is sent replaces the list** (`args`, `ports`, `choices`). Its entries go over the stored ones with the same key by the rule above: send `null` to clear a field of one.

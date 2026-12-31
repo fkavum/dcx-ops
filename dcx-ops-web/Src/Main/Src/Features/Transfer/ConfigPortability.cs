@@ -32,6 +32,11 @@ public static partial class ConfigPortability
             string where = $"projects/{project.Id}";
             Check($"{where}/rootPath", project.RootPath);
             Scripts(where, project.Scripts, project);
+            foreach ((string id, ChoiceListConfig list) in project.Lists)
+            {
+                found.AddRange(list.Choices.Where(text => AbsoluteInText().IsMatch(text)).Select(text => new ReviewItem($"{where}/lists/{id}", text, note)));
+            }
+
             foreach (ServiceConfig service in project.Services)
             {
                 string serviceWhere = $"{where}/services/{service.Name}";

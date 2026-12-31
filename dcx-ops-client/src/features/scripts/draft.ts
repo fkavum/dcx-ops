@@ -27,7 +27,7 @@ let count = 0
 export const newKey = () => `new ${++count}`
 
 const emptyArg: Omit<ScriptArgConfig, 'name'> = {
-  label: null, help: null, type: 'text', format: '{value}', required: false, default: null, choices: [], choiceLabels: {}, multiple: false, separator: null, min: null, max: null, variable: null,
+  label: null, help: null, type: 'text', format: '{value}', required: false, default: null, choices: [], choiceLabels: {}, multiple: false, separator: null, min: null, max: null, variable: null, kinds: [], list: null, multiline: false,
 }
 
 export const emptyScript: ScriptConfig = {
@@ -53,7 +53,9 @@ const toNumber = (text: string) => (text.trim() === '' ? null : Number.isFinite(
 /** As the config has it, without what means nothing for the type. */
 function toArg(arg: ArgDraft) {
   const { key: _, was, min, max, ...rest } = arg
-  const choices = arg.type === 'choice' ? arg.choices.map((choice) => ({ value: choice.value.trim(), label: choice.label.trim() })) : []
+  const list = arg.type === 'choice' ? arg.list : null
+  // Its own choices stay in the draft, for who goes back to them.
+  const choices = arg.type === 'choice' && !list ? arg.choices.map((choice) => ({ value: choice.value.trim(), label: choice.label.trim() })) : []
   const multiple = arg.multiple && takesSeveral(arg.type)
   return {
     ...rest,
@@ -62,6 +64,9 @@ function toArg(arg: ArgDraft) {
     default: arg.type === 'fixed' || arg.type === 'secret' ? null : arg.default,
     format: arg.type === 'secret' ? '{value}' : arg.format,
     variable: arg.type === 'secret' ? arg.variable : null,
+    multiline: arg.type === 'secret' && arg.multiline,
+    list,
+    kinds: arg.type === 'host' ? arg.kinds : [],
     choices: choices.map(({ value }) => value),
     choiceLabels: Object.fromEntries(choices.filter(({ value, label }) => value && label && label !== value).map(({ value, label }) => [value, label])),
     multiple,

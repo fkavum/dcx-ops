@@ -51,9 +51,10 @@ Passed in the order of the list. The form shows switches below the other fields.
 | | | | `-n {value}` | `x` | `-n x` |
 | | | | `{value}` | `x` | `x` |
 | Number | `number` | text | as for text | `3` | refused when it is no number, or not between `min` and `max` |
-| Choice | `choice` | dropdown | as for text | | the value; `choiceLabels` says what is shown instead |
+| Choice | `choice` | dropdown | as for text | | the value; `choiceLabels` says what is shown instead. The values are its own, or [a list](#lists-a-dropdown-for-several-scripts) of the project |
+| Host | `host` | dropdown | as for text | | the name of a host, see [below](#hosts-as-an-argument) |
 | Always passed | `fixed` | none | `--yes` | | `--yes` |
-| Secret | `secret` | masked | none | | nothing on the command line: an environment variable, see [below](#secrets) |
+| Secret | `secret` | masked; with `multiline` a text area | none | | nothing on the command line: an environment variable, see [below](#secrets) |
 | Extra arguments | `extra` | text | `{value}` | `-v "x y"` | `-v 'x y'`: split like a shell does, nothing is expanded; the format applies to each word |
 
 **A space in the format separates arguments**, and quotes keep words together: `"--note=By me: {value}"` is one. What is entered never splits (except for `extra`) and is never expanded: `$HOME`,
@@ -64,6 +65,31 @@ Passed in the order of the list. The form shows switches below the other fields.
 `{projectsRoot}` in `format`, `default` or `choices`, in what is typed, and in `env` values becomes the projects root of the machine the
 script runs on. On another host that needs a `projectsRoot` that starts with `/`: arguments are literal, so `~` would not be expanded.
 
+### Lists: a dropdown for several scripts
+
+A dropdown that more than one script has is defined once, in the file of the project, and named by the arguments:
+
+```json
+"lists": { "machine-kind": { "label": "Machine kind", "choices": ["dev", "prod"], "choiceLabels": { "dev": "Development" } } }
+
+{ "name": "kind", "type": "choice", "list": "machine-kind", "format": "--kind={value}" }
+```
+
+- **The lists themselves are edited in the file** (`config/projects/<id>.json`, or `dcx-ops.project.json` in a repository); there is no page for them. The editor of a script offers them under "Choices from", as soon as the project has one.
+- An argument has either `list` or `choices` and `choiceLabels`, not both. `multiple`, `default`, `format` and the rest are its own. Without a `label` it is called as the list is.
+- A changed list counts everywhere at once. A `default` that it no longer has is a problem of that argument.
+- A list that is not there (taken out, or under a new id, which is not followed) is listed under the broken references with the script and the argument. Such a script is refused, not started without the argument.
+- Only for scripts of a project. General belongs to none, so its scripts have choices of their own.
+
+### Hosts as an argument
+
+The dropdown of the type `host` has the hosts of General / Hosts / SSH, in their order: this PC when it is listed there (kind `local`) and the remote ones, never git servers.
+`"kinds": ["remote"]` or `["local"]` offers only these. A new host is there at once, without a change to the script. Below each name is its description.
+
+- The script gets the **name** and decides what to do with it; it still runs where the script itself says. In the app's ssh config a host is called by its `sshAlias`, which is the name unless another one is set.
+- Checked before every run: a name that is no host, or one of another kind, is refused.
+- A `default` follows when the host is renamed, and a host that is one cannot be removed. One that is not there is listed under the broken references.
+
 ## Secrets
 
 An argument of the type `secret` reaches the script as the environment variable named in `variable`. Empty: the variable is not set at all, so a script can ask by itself:
@@ -72,7 +98,7 @@ An argument of the type `secret` reaches the script as the environment variable 
 if [ -n "${BUILD_PASSWORD:-}" ]; then use "$BUILD_PASSWORD"; else ask; fi
 ```
 
-That works both ways: filled in before the run, or answered with "Send input" when the script asks. The value is used exactly as entered; one line, at most 10,000 bytes.
+That works both ways: filled in before the run, or answered with "Send input" when the script asks. The value is used exactly as entered; one line, at most 10,000 bytes. More lines: [below](#several-lines).
 
 It is sent once, with the run. The preview gets `********` instead, and the form is cleared after the run: running again asks again. It is in no project file, export, job, log or message; commands
 show `BUILD_PASSWORD=********`. How it gets there:
@@ -81,8 +107,18 @@ show `BUILD_PASSWORD=********`. How it gets there:
 |---|---|
 | a job on this PC | the environment of the process |
 | a job over ssh | in the bash program that goes through the input of ssh, as a variable that is not exported; only the process of the script exports it |
-| in `screen` | the same up to the host. There a pipe with a name (`secrets` in the run folder, mode 600) takes it from the starter to the process of the script, and is deleted. Not in screen's own environment, which would keep it as long as the session lives |
+| in `screen` | the same up to the host. There a pipe with a name (`secrets` in the run folder, mode 600) takes it from the starter to the process of the script, and is deleted. In it each value ends with a zero byte, so it may have several lines. Not in screen's own environment, which would keep it as long as the session lives |
 | starting a project | the environment of the start script, and with a launcher that of the service scripts it writes |
+
+### Several lines
+
+`"multiline": true` is for a private key and the like. The form has a text area and "Choose file…", which puts the text of a file into it. It is drawn as dots, like one line; a browser that cannot do that shows it.
+
+- **It arrives as it is**, on every way of the table above: line breaks, quotes, `$`, `\` and tabs. Nothing is added or taken away at the end either: a key that was pasted without its last line break has none. A script that writes a file adds one, as ssh wants it:
+  `printf '%s\n' "$DEPLOY_KEY" > "$file"` (one too many does no harm to a key). Not `echo`, which may take `\n` for a line break.
+- A file is taken with the line breaks it has, also `\r\n` of Windows. As soon as the text is edited in the form, the browser makes them `\n`.
+- Still at most 10,000 bytes, and text: other control characters are refused, so a binary file is, too.
+- "Send input" sends one line. So a script in `screen` can ask for a password, but not for such a text.
 
 Who can still see it: the script and whatever it starts, the same user and root of that machine (environment and memory of these processes), and anything the script itself prints.
 
