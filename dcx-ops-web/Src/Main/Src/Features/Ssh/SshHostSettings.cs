@@ -68,6 +68,28 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, 
         await folder.WriteConfigAsync();
     }
 
+    /// <summary>Of any host, also of this PC: the one thing about it that can be changed here. The ssh config does not have it.</summary>
+    /// <param name="label">Empty: none.</param>
+    public void SetLabel(string name, string? label)
+    {
+        string? wanted = CleanLabel(label);
+        configStore.Edit(files =>
+        {
+            JsonArray hosts = ConfigText.GetSection(files.Main, "hosts") as JsonArray ?? new JsonArray();
+            JsonObject entry = Find(hosts, name) ?? throw NotThere(name);
+            if (wanted == null)
+            {
+                entry.Remove("label");
+            }
+            else
+            {
+                entry["label"] = wanted;
+            }
+
+            files.Main = ConfigText.SetSection(files.Main, "hosts", hosts);
+        });
+    }
+
     public async Task RemoveAsync(string name)
     {
         configStore.Edit(files =>
@@ -92,18 +114,21 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, 
         await folder.WriteConfigAsync();
     }
 
-    // A host is named in every "host", and as the default of a script's argument of the type host.
+    // A host is named in every "host", and as the default of a script's argument of the type host. In an argument of the type hostLabel "host" is
+    // the name of another argument, which may happen to be that of a host.
+
+    private const string LabelType = "hostLabel";
 
     private static string Rename(string json, string from, string to) =>
-        ConfigText.ReplaceValues(ConfigText.ReplaceValues(json, "host", from, to), "default", from, to, ofType: "host");
+        ConfigText.ReplaceValues(ConfigText.ReplaceValues(json, "host", from, to, exceptType: LabelType), "default", from, to, ofType: "host");
 
     private static IEnumerable<string> FindUsers(string json, string name) =>
-        ConfigText.FindValues(json, "host", name).Concat(ConfigText.FindValues(json, "default", name, ofType: "host"));
+        ConfigText.FindValues(json, "host", name, exceptType: LabelType).Concat(ConfigText.FindValues(json, "default", name, ofType: "host"));
 
     private static HostForm Clean(HostForm form)
     {
         var host = new HostForm(Text(form.Name), form.Kind, Text(form.SshAlias), Text(form.Address), form.Port == 0 ? 22 : form.Port, Text(form.User),
-            Text(form.Key), Text(form.ProjectsRoot), Text(form.Description));
+            Text(form.Key), Text(form.ProjectsRoot), Text(form.Description), Label: CleanLabel(form.Label));
         if (host.Name == null)
         {
             throw ApiException.BadRequest("Give the host a name.");
@@ -125,16 +150,24 @@ public sealed class SshHostSettings(IConfigStore configStore, SshFolder folder, 
         }
 
         return host with { SshAlias = host.SshAlias == host.Name ? null : host.SshAlias };
-
-        static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
+
+    private static string? CleanLabel(string? text)
+    {
+        string? label = Text(text);
+        return HostConfig.FindLabelProblem(label) is { } problem ? throw ApiException.BadRequest($"{char.ToUpperInvariant(problem[0])}{problem[1..]}.") : label;
+    }
+
+    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static ApiException NotThere(string name) => ApiException.NotFound($"Host \"{name}\" is not in the config.");
 
     private static JsonObject? Find(JsonArray hosts, string name) =>
         hosts.OfType<JsonObject>().FirstOrDefault(host => host["name"]?.GetValue<string>() == name);
 
     private static JsonObject Require(JsonArray hosts, string name)
     {
-        JsonObject host = Find(hosts, name) ?? throw ApiException.NotFound($"Host \"{name}\" is not in the config.");
+        JsonObject host = Find(hosts, name) ?? throw NotThere(name);
         return string.Equals(host["kind"]?.GetValue<string>(), "local", StringComparison.OrdinalIgnoreCase)
             ? throw ApiException.BadRequest($"\"{name}\" is this PC; there is nothing to set up.")
             : host;

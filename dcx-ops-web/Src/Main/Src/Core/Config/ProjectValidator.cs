@@ -623,6 +623,15 @@ public sealed partial class ProjectValidator
             Error(at.Field("kinds"), "local or remote; nothing can run on a git server");
         }
 
+        if (arg.Type == EScriptArgType.HostLabel)
+        {
+            CheckHostLabel(at, script, arg);
+        }
+        else if (!string.IsNullOrEmpty(arg.Host))
+        {
+            Error(at.Field("host"), "only for the type hostLabel");
+        }
+
         bool hasValue = arg.Format.Contains(ScriptArgConfig.ValueToken);
         if (arg.Type is EScriptArgType.Flag or EScriptArgType.Fixed)
         {
@@ -633,7 +642,7 @@ public sealed partial class ProjectValidator
         }
         else if (!hasValue)
         {
-            Error(at.Field("format"), $"must hold {ScriptArgConfig.ValueToken}, which stands for what is entered");
+            Error(at.Field("format"), $"must hold {ScriptArgConfig.ValueToken}, which stands for {(arg.Type == EScriptArgType.HostLabel ? "the label" : "what is entered")}");
         }
 
         if (ArgumentFormat.FindProblem(arg.Format) is { } unsplittable)
@@ -663,6 +672,9 @@ public sealed partial class ProjectValidator
         IReadOnlyList<string> defaults = arg.SplitValues(arg.Default);
         switch (arg.Type)
         {
+            case EScriptArgType.HostLabel:
+                Error(at.Field("default"), "the label is that of the chosen machine, so it has no default");
+                break;
             case EScriptArgType.Flag when arg.Default is not ("true" or "false"):
                 Error(at.Field("default"), "true or false");
                 break;
@@ -734,7 +746,35 @@ public sealed partial class ProjectValidator
         {
             Error(at.Field("list"), "only for the type choice");
         }
+
+        if (!string.IsNullOrEmpty(arg.Host))
+        {
+            Error(at.Field("host"), "only for the type hostLabel");
+        }
     }
+
+    private void CheckHostLabel(At at, ScriptConfig script, ScriptArgConfig arg)
+    {
+        if (FindMachineProblem(script, arg) is not { } problem)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(arg.Host) && script.Args.All(other => other.Name != arg.Host))
+        {
+            Reference(at.Field("host"), problem);
+        }
+        else
+        {
+            Error(at.Field("host"), problem);
+        }
+    }
+
+    /// <summary>For type hostLabel. Null when it names an argument of the type host.</summary>
+    public static string? FindMachineProblem(ScriptConfig script, ScriptArgConfig arg) =>
+        string.IsNullOrEmpty(arg.Host) ? "enter the name of the argument of the type host whose machine is meant"
+        : script.Args.FirstOrDefault(other => other.Name == arg.Host) is not { } machine ? $"there is no argument \"{arg.Host}\" in this script"
+        : machine.Type != EScriptArgType.Host ? $"the argument \"{arg.Host}\" is not of the type host" : null;
 
     /// <summary>General has none.</summary>
     private Dictionary<string, ChoiceListConfig> Lists => _project?.Lists ?? [];

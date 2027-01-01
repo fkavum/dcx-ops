@@ -557,6 +557,12 @@ public enum EScriptArgType
 
     /// <summary>The name of one of <see cref="AppConfig.Hosts"/>, see <see cref="ScriptArgConfig.HostsOf"/>.</summary>
     Host,
+
+    /// <summary>
+    /// <see cref="HostConfig.Label"/> of the machine chosen in the argument that <see cref="ScriptArgConfig.Host"/> names; no field in the form.
+    /// Left out when that machine has no label, or none is chosen.
+    /// </summary>
+    HostLabel,
 }
 
 /// <summary>A dropdown that is defined once for all scripts of a project, e.g. dev and prod.</summary>
@@ -595,7 +601,7 @@ public sealed class ScriptArgConfig
     public EScriptArgType Type { get; set; } = EScriptArgType.Text;
 
     /// <summary>
-    /// What is passed: for text, number, choice and host "{value}" is replaced ("--only={value}") and an empty value passes nothing;
+    /// What is passed: for text, number, choice, host and hostLabel "{value}" is replaced ("--only={value}") and an empty value passes nothing;
     /// for a flag it is the literal argument passed when on ("--dry-run"). One argument, unless it holds a space: "--only {value}" is two.
     /// See <see cref="ArgumentFormat"/>.
     /// </summary>
@@ -633,6 +639,9 @@ public sealed class ScriptArgConfig
 
     /// <summary>For type host: only hosts of these kinds. Empty: local and remote. Never git, where nothing can run.</summary>
     public List<EHostKind> Kinds { get; set; } = [];
+
+    /// <summary>For type hostLabel: the name of the argument of the type host, of the same script, whose machine is meant. Not the name of a host.</summary>
+    public string? Host { get; set; }
 
     /// <summary>For type choice: what can be chosen; nothing when the list is not there.</summary>
     /// <param name="lists">Those of the project.</param>

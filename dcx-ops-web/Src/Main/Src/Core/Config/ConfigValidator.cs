@@ -38,6 +38,9 @@ public static class ConfigValidator
             warnings.Add($"hosts/{host.Name}: projectsRoot \"{host.ProjectsRoot}\" must start with / or ~/");
         }
 
+        warnings.AddRange(config.Hosts.Select(host => (host.Name, Problem: HostConfig.FindLabelProblem(host.Label))).Where(item => item.Problem != null)
+            .Select(item => $"hosts/{item.Name}: {item.Problem}"));
+
         foreach (MysqlTargetConfig target in config.MysqlTargets)
         {
             CheckHost(target.Host, $"mysqlTargets/{target.Name}");

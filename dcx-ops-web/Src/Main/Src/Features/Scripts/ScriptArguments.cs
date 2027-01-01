@@ -29,7 +29,7 @@ public static class ScriptArguments
             throw ApiException.BadRequest($"{script.Name} has no argument \"{unknown}\".");
         }
 
-        return script.Args.SelectMany(arg => BuildOne(arg, values, hosts ?? [], lists ?? NoLists)).ToList();
+        return script.Args.SelectMany(arg => BuildOne(script, arg, values, hosts ?? [], lists ?? NoLists)).ToList();
     }
 
     /// <summary>Variable to value, for the secrets that were entered. <see cref="Build"/> checks them too, and passes nothing for one.</summary>
@@ -48,11 +48,13 @@ public static class ScriptArguments
         if (arg.Type == EScriptArgType.Secret)
         {
             string set = $"{arg.Variable}={SecretMask.Mask}";
-            return new ArgumentPreview(arg.Name, values.GetValueOrDefault(arg.Name) is { Length: > 0 } ? set : "", set, Text(() => BuildOne(arg, values, hosts, lists)).Problem);
+            return new ArgumentPreview(arg.Name, values.GetValueOrDefault(arg.Name) is { Length: > 0 } ? set : "", set, Text(() => BuildOne(script, arg, values, hosts, lists)).Problem);
         }
 
-        string example = Text(() => BuildOne(arg, new Dictionary<string, string?> { [arg.Name] = ExampleOf(arg, hosts, lists) }, hosts, lists)).Text;
-        (string text, string? problem) = Text(() => BuildOne(arg, values, hosts, lists));
+        // A label is never entered, so its example is not a value of the argument.
+        string example = arg.Type == EScriptArgType.HostLabel ? Text(() => Fill(arg, ExampleOf(arg, hosts, lists))).Text
+            : Text(() => BuildOne(script, arg, new Dictionary<string, string?> { [arg.Name] = ExampleOf(arg, hosts, lists) }, hosts, lists)).Text;
+        (string text, string? problem) = Text(() => BuildOne(script, arg, values, hosts, lists));
         return new ArgumentPreview(arg.Name, text, example, problem);
 
         static (string Text, string? Problem) Text(Func<IEnumerable<string>> build)
@@ -71,6 +73,7 @@ public static class ScriptArguments
     private static string ExampleOf(ScriptArgConfig arg, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists) => arg.Type switch
     {
         EScriptArgType.Flag => "true",
+        EScriptArgType.HostLabel => hosts.FirstOrDefault(host => host.Kind != EHostKind.Git && !string.IsNullOrEmpty(host.Label))?.Label ?? "prod",
         _ when !string.IsNullOrWhiteSpace(arg.Default) => arg.Default,
         EScriptArgType.Choice => string.Join('\n', arg.ChoicesOf(lists).Take(arg.Multiple ? 2 : 1)),
         EScriptArgType.Number => string.Create(CultureInfo.InvariantCulture, $"{arg.Min ?? arg.Max ?? 5}"),
@@ -80,7 +83,7 @@ public static class ScriptArguments
     };
 
     private static IEnumerable<string> BuildOne(
-        ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists)
+        ScriptConfig script, ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values, IReadOnlyList<HostConfig> hosts, IReadOnlyDictionary<string, ChoiceListConfig> lists)
     {
         if (arg.Type == EScriptArgType.Fixed)
         {
@@ -93,13 +96,18 @@ public static class ScriptArguments
             return [];
         }
 
+        if (arg.Type == EScriptArgType.HostLabel)
+        {
+            return BuildHostLabel(script, arg, values, hosts);
+        }
+
         string label = arg.LabelOf(lists);
         if (ProjectValidator.FindListProblem(arg, lists) is { } broken)
         {
             throw ApiException.BadRequest($"{label}: {broken}.");
         }
 
-        string value = (values.TryGetValue(arg.Name, out string? given) && given != null ? given : arg.Default ?? "").Trim();
+        string value = ValueOf(arg, values);
         if (arg.Multiple)
         {
             return BuildSeveral(arg, label, arg.SplitValues(value), hosts, lists);
@@ -125,6 +133,30 @@ public static class ScriptArguments
         CheckValue(arg, label, value, hosts, lists);
         IReadOnlyList<string> words = arg.Type == EScriptArgType.Extra ? ArgumentFormat.Split(value, label) : [value];
         return words.SelectMany(word => Fill(arg, word));
+    }
+
+    /// <summary>What was entered, or the default; "" for none.</summary>
+    private static string ValueOf(ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values) =>
+        (values.TryGetValue(arg.Name, out string? given) && given != null ? given : arg.Default ?? "").Trim();
+
+    /// <summary>The label of the machine chosen in another argument. A machine that cannot be chosen there is refused by that argument, not here.</summary>
+    private static IEnumerable<string> BuildHostLabel(ScriptConfig script, ScriptArgConfig arg, IReadOnlyDictionary<string, string?> values, IReadOnlyList<HostConfig> hosts)
+    {
+        string label = arg.Label ?? arg.Name;
+        if (ProjectValidator.FindMachineProblem(script, arg) is { } broken)
+        {
+            throw ApiException.BadRequest($"{label}: {broken}.");
+        }
+
+        ScriptArgConfig machine = script.Args.First(other => other.Name == arg.Host);
+        string name = ValueOf(machine, values);
+        if (machine.HostsOf(hosts).FirstOrDefault(host => host.Name == name) is not { } host || string.IsNullOrEmpty(host.Label))
+        {
+            return [];
+        }
+
+        // Written by hand. Not left out: the script would take the machine for one without a label.
+        return HostConfig.FindLabelProblem(host.Label) is { } unusable ? throw ApiException.BadRequest($"{label}: host \"{name}\": {unusable}.") : Fill(arg, host.Label);
     }
 
     /// <summary>The value exactly as it was entered, "" for none. No message holds it.</summary>

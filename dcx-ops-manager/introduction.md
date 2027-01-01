@@ -62,7 +62,7 @@ The two example files document every field; the C# types are in `Core/Config/App
 | Section | Holds |
 |---|---|
 | `projectsRoot` | the folder on this PC that holds the projects; the only path that differs between PCs |
-| `hosts` | name, kind (`local`, `remote`, `git`), sshAlias, address, port, user, key (name of an ssh key), projectsRoot (on that host) |
+| `hosts` | name, kind (`local`, `remote`, `git`), label (what this machine is, in a word of your own), sshAlias, address, port, user, key (name of an ssh key), projectsRoot (on that host) |
 | `projects` | the id of each, and `file` when its definition is in a repository |
 | a definition | rootPath, `environments` (host, kind, endpoints), `services` (container, ports and logs per environment, start, stop), `modes` and `stop` (ways to start and stop all), `scripts` (path, args, host or environment, runner), `logAlerts`, `databases` (names from mysqlTargets), `repos`, `sharedRepos` |
 | `general` | rootPath, `scripts` and `repos` that belong to no single project |

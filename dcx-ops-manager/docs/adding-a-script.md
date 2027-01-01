@@ -5,7 +5,7 @@ From a shell script with options to a form, without opening a config file. Refer
 The example, `my-app/tools/publish.sh`:
 
 ```
-publish.sh --version V [--channel beta|stable] [--kind dev|prod] [--only NAME,NAME] [--machine NAME] [--retries N] [--dry-run] [--yes]
+publish.sh --version V [--channel beta|stable] [--kind dev|prod] [--only NAME,NAME] [--machine NAME] [--labeled WORD] [--retries N] [--dry-run] [--yes]
 ```
 
 ## 1. Begin
@@ -15,6 +15,7 @@ takes the JSON of a script of another project.
 
 - **Name**: "Publish". The id follows; it is part of links and of the names of runs.
 - **Category**: the heading in the list. Type a new one or choose one.
+- **Description**: what it does, in a few short sentences. Line breaks are shown, so a longer one can be a short list.
 
 ## 2. Say where it runs
 
@@ -39,6 +40,7 @@ Inside `screen` the log of a run stays on the host, in `~/.dcx-ops/runs/<project
 | `--kind` | Choice | several scripts have the same dropdown: define it once under `lists` in the file of the project, then choose it at "Choices from". See [scripts.md](scripts.md#lists-a-dropdown-for-several-scripts) |
 | `--only` | Choice | the names; "Takes several values", joined by a comma |
 | `--machine NAME` | Host | the hosts of General / Hosts / SSH by themselves; "Only remote ones" leaves out this PC |
+| `--labeled WORD` | Label of the host | no field: what the chosen machine is, by the label it has in General / Hosts / SSH ("Label of the machine chosen in": `machine`). For a script that is careful on one kind of machine, whatever it is called. Left out for a machine without a label |
 | `--retries N` | Number | at least 0, at most 10; default 3 |
 | `--dry-run` | Switch | on by default. There is a button for it under Safety |
 | `--yes` | Always passed | no field |

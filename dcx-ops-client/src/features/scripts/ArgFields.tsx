@@ -1,6 +1,7 @@
 import type { ScriptArgConfig } from '../../api/types'
 import { ArgField } from './ArgField'
 import type { ArgValues } from './api'
+import { hasField } from './formats'
 
 interface ArgFieldsProps {
   args: ScriptArgConfig[]
@@ -14,7 +15,7 @@ export function ArgFields({ args, values, onChange }: ArgFieldsProps) {
   const show = ({ arg, index }: (typeof entries)[number]) => (
     <ArgField key={index} arg={arg} value={values[arg.name] ?? ''} onChange={(value) => onChange(arg.name, value)} />
   )
-  const fields = entries.filter(({ arg }) => arg.type !== 'flag' && arg.type !== 'fixed')
+  const fields = entries.filter(({ arg }) => arg.type !== 'flag' && hasField(arg.type))
   const flags = entries.filter(({ arg }) => arg.type === 'flag')
   return (
     <>

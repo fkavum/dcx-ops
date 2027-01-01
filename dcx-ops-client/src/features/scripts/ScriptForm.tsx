@@ -63,7 +63,7 @@ export function ScriptForm({ config, project, script, values, onChange, preview,
     <>
       <Panel
         title={script.name}
-        hint={script.description}
+        hint={script.description && <span style={{ whiteSpace: 'pre-line' }}>{script.description}</span>}
         actions={
           <>
             {host && <Badge color="grape" tt="none">{host}</Badge>}
@@ -108,7 +108,11 @@ export function ScriptForm({ config, project, script, values, onChange, preview,
       </Panel>
 
       <ConfirmDialog opened={confirming} title={`Run "${script.name}"?`} confirmLabel="Run" danger onConfirm={onRun} onClose={() => setConfirming(false)}>
-        {script.description && <Text fz="sm">{script.description}</Text>}
+        {script.description && (
+          <Text fz="sm" style={{ whiteSpace: 'pre-line' }}>
+            {script.description}
+          </Text>
+        )}
         <Text fz="sm" mb={4}>
           On {hostLabel(host)}, in {preview.data?.workingDirectory}:
         </Text>

@@ -125,6 +125,8 @@ public sealed class FormMerger
 
         string keyName = Keys[itemType];
         var result = new JsonArray();
+        Dictionary<string, string> renamed = [];
+        List<JsonObject> labels = []; // arguments that name another one, by a name that was not sent again
         for (int i = 0; i < items.Count; i++)
         {
             string at = $"{field}[{i}]";
@@ -146,10 +148,23 @@ public sealed class FormMerger
                 item = (JsonObject)item.DeepClone();
                 item.Remove(OldName);
                 storedKey = oldName;
-                RenamedArgs[oldName] = key;
+                RenamedArgs[oldName] = renamed[oldName] = key;
             }
 
-            result.Add(Merge(itemType, item, Find(stored, keyName, storedKey), at));
+            JsonObject merged = Merge(itemType, item, Find(stored, keyName, storedKey), at);
+            result.Add(merged);
+            if (itemType == typeof(ScriptArgConfig) && !item.Any(part => part.Key.Equals("host", StringComparison.OrdinalIgnoreCase)))
+            {
+                labels.Add(merged);
+            }
+        }
+
+        foreach (JsonObject label in labels)
+        {
+            if (TextOf(label["host"]) is { } machine && renamed.TryGetValue(machine, out string? name))
+            {
+                label["host"] = name;
+            }
         }
 
         return result;

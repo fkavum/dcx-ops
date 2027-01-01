@@ -80,6 +80,17 @@ Per key: copy the public key, **Export…** (copies the files, unchanged, to a f
 make default, rename, delete. Hosts follow a rename. A key that a host uses cannot be deleted. A host that is used in the config
 cannot be removed; the message lists where; renaming a host changes those places too (also the default of a script's argument of the type `host`).
 
+### Labels
+
+A host may have a **label** (`label` in `hosts`): a word of your own for what this machine is, for example `test` or `prod`. Letters, digits, `.`, `_`, `-`, at most 32 characters; empty: none.
+
+- Set it in **Add host…** / Edit…; for this PC (an entry of the kind `local`, listed below the servers) with **Label…**, its only setting here.
+- It is shown in the list of hosts, and beside the name wherever a machine is chosen: `dev-server (prod)`. What is stored stays the name.
+- A script can get it, see [scripts.md](scripts.md#the-label-of-the-chosen-host): so it can work by what a machine is, and the machine can be called anything.
+- The app itself does nothing with it, and the ssh config does not have it. It stays when the host is renamed, and goes along to [another computer](transfer.md).
+
+`PUT /api/ssh/hosts/{name}/label` `{ label }` changes it alone, of any host. In `POST /api/ssh/hosts` and `PUT /api/ssh/hosts/{name}` it is a field like the others: without it the host has none.
+
 The files are in `ssh.dir` (default `~/.dcx-ops/ssh`, or what `DCX_OPS_SSH` says when the app starts; `ssh.dir` in the config wins): `config`, `known_hosts`, and `<name>` and `<name>.pub` per key. Names: letters,
 digits, `_`, `-`. A pair put there by hand shows up as well; so does `id_dcx_ops`, the only key of earlier versions.
 `config` is written from `hosts` in the app config; after editing `hosts` by hand, the page offers "Update ssh config". Do not edit

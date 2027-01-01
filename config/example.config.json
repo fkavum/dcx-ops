@@ -10,7 +10,7 @@
   // Machines and git servers. Other sections, and the environments and scripts of the projects, refer to them by "name"; leaving a "host"
   // out means this PC. They can be edited on General / Hosts / SSH.
   "hosts": [
-    { "name": "local", "kind": "local" },
+    { "name": "local", "kind": "local" }, // this PC; it may have a "label", too
     {
       "name": "build-box",
       "kind": "remote", // local | remote | git (git: gets a key and an ssh alias only)
@@ -23,7 +23,10 @@
       "description": "Mobile builds"
     },
     { "name": "dev-server", "kind": "remote", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME", "description": "Development server" },
-    { "name": "prod-server", "kind": "remote", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME", "description": "Production server" },
+    { "name": "prod-server", "kind": "remote", "address": "CHANGE_ME.example.com", "user": "CHANGE_ME", "description": "Production server",
+      // A word of your own for what this machine is: letters, digits, ". _ -", at most 32. Shown beside the name where a machine is chosen; a script
+      // can get it (type "hostLabel" in example.project.json), so that it need not know what the machine is called.
+      "label": "prod" },
     { "name": "github", "kind": "git", "sshAlias": "github.com-me", "address": "github.com", "user": "git" }
   ],
 

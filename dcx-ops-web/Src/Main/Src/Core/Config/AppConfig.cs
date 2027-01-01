@@ -87,6 +87,12 @@ public sealed class HostConfig
     public string Name { get; set; } = "";
     public EHostKind Kind { get; set; } = EHostKind.Remote;
 
+    /// <summary>
+    /// A word of the user's own for what this machine is, e.g. "prod". Shown beside the name where a machine is chosen; a script gets it with an
+    /// argument of the type <see cref="EScriptArgType.HostLabel"/>. The app itself concludes nothing from it. Empty: none.
+    /// </summary>
+    public string? Label { get; set; }
+
     /// <summary>The Host entry written to the app's own ssh config. Defaults to <see cref="Name"/>.</summary>
     public string? SshAlias { get; set; }
 
@@ -105,6 +111,13 @@ public sealed class HostConfig
     public NotifyConfig? Notify { get; set; }
 
     public string Alias => string.IsNullOrEmpty(SshAlias) ? Name : SshAlias;
+
+    private const int MaxLabelLength = 32;
+
+    /// <summary>Null when it can be a <see cref="Label"/>, or is none.</summary>
+    public static string? FindLabelProblem(string? label) =>
+        string.IsNullOrEmpty(label) || (label.Length <= MaxLabelLength && label.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')) ? null
+            : $"the label \"{label}\" may only hold letters, digits, '.', '_' and '-', at most {MaxLabelLength} of them";
 }
 
 /// <summary>A git repository in the projects folder. Listed once, where it belongs.</summary>

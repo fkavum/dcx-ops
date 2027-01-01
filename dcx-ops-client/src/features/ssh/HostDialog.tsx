@@ -3,6 +3,7 @@ import { useState, type ChangeEvent } from 'react'
 import type { HostConfig } from '../../api/types'
 import { ErrorNote } from '../../components/ErrorNote'
 import { NotifyToggle } from '../../components/NotifyToggle'
+import { LabelField } from './LabelField'
 import { useSshChanges, type HostForm, type SshKeyInfo } from './api'
 
 interface HostDialogProps {
@@ -35,6 +36,7 @@ function Form({ host, keys, onSaved, onClose }: Omit<HostDialogProps, 'opened'>)
     key: host?.key ?? '',
     projectsRoot: host?.projectsRoot ?? '',
     description: host?.description ?? '',
+    label: host?.label ?? '',
     notify: host?.notify ?? null,
   })
   const change = (part: Partial<HostForm>) => setForm((current) => ({ ...current, ...part }))
@@ -103,6 +105,7 @@ function Form({ host, keys, onSaved, onClose }: Omit<HostDialogProps, 'opened'>)
             />
           )}
         </SimpleGrid>
+        <LabelField value={form.label} onChange={(label) => change({ label })} />
         <TextInput label="Description" {...text('description')} />
         <NotifyToggle label="Notify me when it goes down" value={form.notify} onChange={(notify) => change({ notify })} />
         <ErrorNote error={saveHost.error} />

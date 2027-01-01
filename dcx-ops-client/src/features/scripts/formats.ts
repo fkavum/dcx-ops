@@ -8,6 +8,7 @@ export const argTypes: { type: ArgType; title: string; summary: string }[] = [
   { type: 'text', title: 'Text', summary: 'Anything typed: a version, a branch' },
   { type: 'choice', title: 'Choice', summary: 'A dropdown with the values you list, or with a list of the project' },
   { type: 'host', title: 'Host', summary: 'A dropdown with the hosts of General / Hosts / SSH' },
+  { type: 'hostLabel', title: 'Label of the host', summary: 'No field in the form: the label that the machine chosen in a Host argument has in General / Hosts / SSH' },
   { type: 'number', title: 'Number', summary: 'Checked, between a minimum and a maximum if you like' },
   { type: 'fixed', title: 'Always passed', summary: 'No field in the form: for --yes and the like' },
   { type: 'secret', title: 'Secret', summary: 'A masked field, given as an environment variable; never shown or stored' },
@@ -19,6 +20,8 @@ export const titleOf = (type: ArgType) => argTypes.find((item) => item.type === 
 /** The usual name of a variable: "build password" is BUILD_PASSWORD. */
 export const variableFor = (name: string) => toId(name).replaceAll('-', '_').toUpperCase().replace(/^(?=\d)/, '_')
 
+/** The others are not in the form, and get no value. */
+export const hasField = (type: ArgType) => type !== 'fixed' && type !== 'hostLabel'
 export const takesValue = (type: ArgType) => type !== 'flag' && type !== 'fixed'
 export const takesSeveral = (type: ArgType) => type === 'text' || type === 'number' || type === 'choice'
 

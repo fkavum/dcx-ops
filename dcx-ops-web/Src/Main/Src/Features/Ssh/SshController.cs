@@ -43,6 +43,14 @@ public sealed class SshController(SshSetupService setup, SshKeyService keys, Ssh
     [HttpPut("hosts/{name}")]
     public Task<SshStatus> ChangeHost(string name, HostForm request) => After(hosts.SaveAsync(name, request));
 
+    /// <summary>For this PC, too, which has no other settings.</summary>
+    [HttpPut("hosts/{name}/label")]
+    public SshStatus SetHostLabel(string name, HostLabelRequest request)
+    {
+        hosts.SetLabel(name, request.Label);
+        return setup.GetStatus();
+    }
+
     [HttpDelete("hosts/{name}")]
     public Task<SshStatus> RemoveHost(string name) => After(hosts.RemoveAsync(name));
 

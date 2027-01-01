@@ -21,7 +21,7 @@ import { RemoteRunView } from '../remote-sessions/RemoteRunView'
 import { defaultValue, groupOf, maskSecrets, testRunScript, useScriptFolder, useScriptPreview, type ScriptRequest } from './api'
 import { ArgumentCard } from './ArgumentCard'
 import { emptyScript, fromJson, newArg, newKey, toDraft, toFields, toJson, toScript, type ArgDraft, type ScriptDraft } from './draft'
-import { argTypes, formatFor } from './formats'
+import { argTypes, formatFor, hasField } from './formats'
 import { JsonPanel } from './JsonPanel'
 import { ScriptForm } from './ScriptForm'
 import { templates } from './templates'
@@ -69,7 +69,7 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
   // By key, so that a value stays while the name is typed. Without one here the default counts, also while that is typed.
   const [entered, setEntered] = useState<Record<string, string>>({})
   const valueOf = (arg: ArgDraft) => entered[arg.key] ?? defaultValue(arg)
-  const values = Object.fromEntries(draft.args.filter(({ type }) => type !== 'fixed').map((arg) => [arg.name.trim(), valueOf(arg)]))
+  const values = Object.fromEntries(draft.args.filter(({ type }) => hasField(type)).map((arg) => [arg.name.trim(), valueOf(arg)]))
   // One without a name cannot be sent, and is refused anyway.
   const named = Object.fromEntries(Object.entries(values).filter(([name]) => name))
   const request: ScriptRequest = { project, script: stored?.id ?? null, args: maskSecrets(script.args, named), draft: form.form }
@@ -257,7 +257,7 @@ export function ScriptEditor({ config, project, scripts, script: stored, base }:
                       </Menu.Target>
                       <Menu.Dropdown>
                         {argTypes.map(({ type, title, summary }) => (
-                          <Menu.Item key={type} onClick={() => addArg(newArg({ type, format: formatFor(type, '', type === 'extra' ? '{value}' : '--name={value}') }))}>
+                          <Menu.Item key={type} onClick={() => addArg({ ...newArg({ type, format: formatFor(type, '', type === 'extra' ? '{value}' : '--name={value}') }), hostKey: type === 'hostLabel' ? draft.args.find((arg) => arg.type === 'host')?.key : undefined })}>
                             {title}
                             <Text fz="xs" c="dimmed">
                               {summary}

@@ -49,6 +49,8 @@ export type HostKind = 'local' | 'remote' | 'git'
 export interface HostConfig {
   name: string
   kind: HostKind
+  /** What this machine is, in a word of the user's own, e.g. "prod"; shown with nameWithLabel in features/ssh/names.ts. */
+  label: string | null
   sshAlias: string | null
   /** sshAlias, or the name when that is not set. */
   alias: string
@@ -188,7 +190,7 @@ export interface ScriptArgConfig {
   name: string
   label: string | null
   help: string | null
-  type: 'text' | 'choice' | 'flag' | 'extra' | 'fixed' | 'number' | 'secret' | 'host'
+  type: 'text' | 'choice' | 'flag' | 'extra' | 'fixed' | 'number' | 'secret' | 'host' | 'hostLabel'
   format: string
   required: boolean
   default: string | null
@@ -209,6 +211,8 @@ export interface ScriptArgConfig {
   multiline: boolean
   /** Of a host: only hosts of these kinds; none: local and remote. */
   kinds: HostKind[]
+  /** Of a hostLabel: the name of the argument of the type host whose machine is meant. */
+  host: string | null
 }
 
 /** A dropdown that several scripts of a project use; edited in the file of the project. */

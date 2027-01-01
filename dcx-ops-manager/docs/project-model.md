@@ -85,7 +85,7 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 | `env` | secret |
 | `args` | **ScriptArgConfig**, key `name`, passed in this order |
 
-**ScriptArgConfig**: `name`, `label` [name], `help`, `type` [`text`], `format` [`{value}`], `required`, `default`, `choices`, `choiceLabels`, `multiple` [false], `separator`, `min`, `max`, `variable`, `kinds`, `list`, `multiline` [false]
+**ScriptArgConfig**: `name`, `label` [name], `help`, `type` [`text`], `format` [`{value}`], `required`, `default`, `choices`, `choiceLabels`, `multiple` [false], `separator`, `min`, `max`, `variable`, `kinds`, `host`, `list`, `multiline` [false]
 
 | `type` | `format` | |
 |---|---|---|
@@ -93,6 +93,7 @@ C#: `Core/Config/ProjectConfig.cs`. TypeScript: `api/types.ts`. Default in brack
 | `number` | must hold `{value}` | `.` for decimals; between `min` and `max` |
 | `choice` | must hold `{value}` | `choices` must not be empty, `default` is one of them. Instead of `choices` and `choiceLabels`: `list`, the id of one of the `lists` of the project |
 | `host` | must hold `{value}` | the name of one of `hosts` of the main file. `kinds`: a list of `local` and `remote`, only these; empty: both, never `git`. `default` is one of them. See [scripts.md](scripts.md#hosts-as-an-argument) |
+| `hostLabel` | must hold `{value}` | no field in the form: the `label` of the machine that is chosen in another argument. `host` is the name of that argument, which is in the same script and of the type `host`; required. Left out when the machine has no label, or none is chosen. No `default`. See [scripts.md](scripts.md#the-label-of-the-chosen-host) |
 | `flag` | the argument passed when on | `default` is `"true"` or `"false"` (all values are texts). "Dry run by default" is a flag with default `"true"` |
 | `fixed` | always passed | no field in the form |
 | `secret` | not used | `variable` is the environment variable that gets the value: a legal name, not one of the shell or this app (`PATH`, `BASH…`, `DCX_OPS_…`), and in no other secret or `env` of the script. No `default`: it is never stored. `multiline`: a text with line breaks. See [scripts.md](scripts.md#secrets) |
@@ -150,12 +151,12 @@ A launcher is a script that can start all services, normally in terminal windows
 Unique within their list; environments whatever the case. An empty or repeated one in a file makes the definition unusable (`state: invalid`).
 
 **A new name is followed**: environment (services, scripts, log alerts, databases of the project), service (`scripts[].service`, log alerts), log source (log alerts), mode (`services[].start`), script (`modes`, `stop`),
-argument (`omitArgs`), repository folder (`sharedRepos` of every project), host (every project, also as the `default` of an argument of the type `host`, General, and MySQL targets), notification channel (every `notify`). A database that another project
+argument (`omitArgs`, and `host` of an argument of the type `hostLabel`), repository folder (`sharedRepos` of every project), host (every project, also as the `default` of an argument of the type `host`, General, and MySQL targets), notification channel (every `notify`). A database that another project
 with an environment of the same name lists too keeps its environment. A new **project id** renames its file in the config folder; earlier jobs and remote
 runs stay under the old id. The id of one of the `lists` is **not** followed: change it in the arguments, too.
 
 **What is in use cannot be removed** (409, `usedBy`): an environment with containers, ports or logs of a service, scripts, log alerts or databases; a service that scripts or log alerts name; a log source that a log alert names; a
-mode that services start in; a script that a mode or `stop` runs; a repository in `sharedRepos`; a project whose repositories others share; a host. `local` never.
+mode that services start in; a script that a mode or `stop` runs; an argument whose label another one passes; a repository in `sharedRepos`; a project whose repositories others share; a host. `local` never.
 
 ## API
 

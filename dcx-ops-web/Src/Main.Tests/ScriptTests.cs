@@ -149,6 +149,71 @@ public sealed class ScriptTests : IDisposable
     }
 
     [Fact]
+    public void ALabelArgument_PassesTheLabelOfTheChosenMachine()
+    {
+        HostConfig[] hosts = [new() { Name = "profile", Label = "prod" }, new() { Name = "plain" }, new() { Name = "local", Kind = EHostKind.Local, Label = "my.pc_1-x" }, new() { Name = "git", Kind = EHostKind.Git, Label = "g" },
+            new() { Name = "odd", Label = "two words" }];
+        ScriptArgConfig before = new() { Name = "before", Type = EScriptArgType.HostLabel, Host = "machine", Format = "--labeled {value}" };
+        ScriptArgConfig machine = new() { Name = "machine", Type = EScriptArgType.Host };
+        ScriptArgConfig after = new() { Name = "after", Label = "After", Type = EScriptArgType.HostLabel, Host = "machine", Format = "--kind={value}" };
+        ScriptConfig script = Script(before, machine, after);
+
+        // Wherever it stands; left out without a label, and without a machine.
+        Assert.Equal(["--labeled", "prod", "profile", "--kind=prod"], Build(new() { ["machine"] = "profile" }));
+        Assert.Equal(["--labeled", "my.pc_1-x", "local", "--kind=my.pc_1-x"], Build(new() { ["machine"] = "local" }));
+        Assert.Equal(["plain"], Build(new() { ["machine"] = "plain" }));
+        Assert.Equal([], Build(new() { ["machine"] = "" }));
+        Assert.Equal([], Build([]));
+        machine.Default = "profile";
+        Assert.Equal(["--labeled", "prod", "profile", "--kind=prod"], Build([]));
+        Assert.Equal([], Build(new() { ["machine"] = "" }));
+        Assert.Equal(["profile"], Build(new() { ["before"] = "dev", ["after"] = "dev" }, [new HostConfig { Name = "profile" }])); // it is no field, so nothing can be entered
+
+        // The machine is refused by its own argument; a label written by hand that cannot be one is not left out.
+        Assert.Equal("machine: host \"gone\" is not in hosts.", Refused(new() { ["machine"] = "gone" }));
+        Assert.Contains("git server", Refused(new() { ["machine"] = "git" }));
+        Assert.StartsWith("before: host \"odd\": the label \"two words\" may only hold", Refused(new() { ["machine"] = "odd" }));
+
+        IReadOnlyList<ArgumentPreview> arguments = ScriptArguments.Describe(script, new Dictionary<string, string?> { ["machine"] = "plain" }, hosts);
+        Assert.Equal([("", "--labeled prod"), ("plain", "profile"), ("", "--kind=prod")], arguments.Select(argument => (argument.Text, argument.Example)));
+        Assert.All(arguments, argument => Assert.Null(argument.Problem));
+
+        // Not started as if there were no such argument.
+        after.Host = "nowhere";
+        Assert.Equal("After: there is no argument \"nowhere\" in this script.", Refused([]));
+        after.Host = "before";
+        Assert.Equal("After: the argument \"before\" is not of the type host.", Refused([]));
+
+        IReadOnlyList<string> Build(Dictionary<string, string?> values, HostConfig[]? others = null) => ScriptArguments.Build(script, values, others ?? hosts);
+        string Refused(Dictionary<string, string?> values) => Assert.Throws<ApiException>(() => Build(values)).Message;
+    }
+
+    [Fact]
+    public async Task ALabel_ReachesTheScript_InEveryWayItIsStarted()
+    {
+        await File.WriteAllTextAsync(_app.PathOf("s.sh"), "printf '<%s>' \"$@\"\n");
+        const string args = """ "args": [ { "name": "label", "type": "hostLabel", "host": "machine", "format": "--labeled {value}" }, { "name": "machine", "type": "host", "default": "server-1" } ] """;
+        _app.WriteConfig($$"""
+            { "ssh": { "dir": "{{_app.FakeSshDir()}}" }, "projectsRoot": "{{_app.Root}}",
+              "hosts": [ { "name": "server-1", "label": "prod", "address": "s.example.com", "user": "me", "projectsRoot": "/srv" } ],
+              "projects": [ { "id": "p", "name": "P", "scripts": [ { "id": "s", "path": "s.sh", {{args}} }, { "id": "far", "host": "server-1", "path": "s.sh", {{args}} },
+                { "id": "screen", "host": "server-1", "runner": "screen", "path": "s.sh", {{args}} } ] } ] }
+            """);
+        ScriptService scripts = new(_app.Config, _app.Jobs, Sessions(), _app.NewEditor());
+
+        foreach (string id in new[] { "s", "far", "screen" })
+        {
+            ScriptPreview preview = scripts.Preview(new ScriptRequest("p", id, null));
+            Assert.Null(preview.Problem);
+            Assert.EndsWith("s.sh --labeled prod server-1", preview.CommandLine);
+        }
+
+        JobInfo job = (await scripts.RunAsync(new ScriptRequest("p", "s", null))).Job;
+        await _app.Jobs.WaitAsync(job.Id);
+        Assert.Contains("<--labeled><prod><server-1>", _app.OutputOf(job.Id));
+    }
+
+    [Fact]
     public void AList_IsWhatTheArgumentOffers()
     {
         var lists = new Dictionary<string, ChoiceListConfig> { ["kind"] = new() { Label = "Machine kind", Choices = ["dev", "prod"] }, ["none"] = new() };

@@ -572,6 +572,8 @@ public sealed class ProjectEditor(IConfigStore configStore)
             {
                 ReplaceIn(omitted);
             }
+
+            LabelsOf(place, before).ForEach(label => label["host"] = after);
         }
         else if (place.Type == typeof(RepoConfig))
         {
@@ -692,6 +694,7 @@ public sealed class ProjectEditor(IConfigStore configStore)
         }
         else if (place.Type == typeof(ScriptArgConfig))
         {
+            users.AddRange(LabelsOf(place, key).Select(label => $"scripts/{ScriptOf(place)}/args/{NameOf(label)}"));
             foreach (JsonArray omitted in OmitListsOf(draft, place))
             {
                 omitted.Remove(omitted.FirstOrDefault(name => FormMerger.TextOf(name) == key));
@@ -717,11 +720,15 @@ public sealed class ProjectEditor(IConfigStore configStore)
     private static IEnumerable<JsonObject> AlertsOn(JsonObject root, IReadOnlyList<string> source) => Items(root["logAlerts"]).Where(rule =>
         FormMerger.TextOf(rule["service"]) == source[1] && Is(rule["environment"], source[3]) && FormMerger.TextOf(rule["source"]) == source[5]);
 
+    /// <summary>The arguments beside this one that pass the label of the machine chosen in it.</summary>
+    private static List<JsonObject> LabelsOf(Place place, string argument) =>
+        Items(place.List).Where(arg => Is(arg["type"], nameof(EScriptArgType.HostLabel)) && FormMerger.TextOf(arg["host"]) == argument).ToList();
+
     /// <summary>The lists of omitted arguments of the modes that run the script of this argument.</summary>
-    private static List<JsonArray> OmitListsOf(Draft draft, Place place)
-    {
-        return OmitListsOf(draft, place.Keys[^3]); // scripts/<script>/args/<name>
-    }
+    private static List<JsonArray> OmitListsOf(Draft draft, Place place) => OmitListsOf(draft, ScriptOf(place));
+
+    /// <summary>The script of an argument.</summary>
+    private static string ScriptOf(Place argument) => argument.Keys[^3]; // scripts/<script>/args/<name>
 
     private static List<JsonArray> OmitListsOf(Draft draft, string script) => Items(draft.Root["modes"]).Select(mode => mode["start"]).OfType<JsonObject>()
         .Where(start => FormMerger.TextOf(start["script"]) == script).Select(start => start["omitArgs"]).OfType<JsonArray>().ToList();

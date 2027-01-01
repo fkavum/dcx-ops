@@ -52,6 +52,12 @@ public sealed class ConfigEditTests : IDisposable
         Assert.Equal("""{ "default": "a", "x": [ { "default": "bb", "in": { "default": "a" }, "type": "Host" }, { "type": "text", "default": "a" }, { "name": "n", "type": "host", "default": "bb" } ] }""",
             ConfigText.ReplaceValues(typed, "default", "a", "bb", ofType: "host"));
         Assert.Equal(["x/0", "x/n"], ConfigText.FindValues(typed, "default", "a", ofType: "host"));
+
+        // "host" of a label is the name of an argument.
+        const string labels = """{ "host": "a", "args": [ { "host": "a", "type": "HostLabel" }, { "type": "hostLabel", "name": "l", "host": "a" }, { "type": "docker", "name": "d", "host": "a" } ] }""";
+        Assert.Equal("""{ "host": "bb", "args": [ { "host": "a", "type": "HostLabel" }, { "type": "hostLabel", "name": "l", "host": "a" }, { "type": "docker", "name": "d", "host": "bb" } ] }""",
+            ConfigText.ReplaceValues(labels, "host", "a", "bb", exceptType: "hostLabel"));
+        Assert.Equal(["", "args/d"], ConfigText.FindValues(labels, "host", "a", exceptType: "hostLabel"));
     }
 
     // ---- the file

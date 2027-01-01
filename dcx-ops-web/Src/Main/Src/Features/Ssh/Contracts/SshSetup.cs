@@ -24,7 +24,7 @@ public sealed record SshKeyInfo(string Name, string Path, string PublicKey, stri
 /// <param name="InstallOnServer">Command that installs the key when run on the server; null without a key.</param>
 /// <param name="InstallFromThisPc">The same from a terminal here, with the server's password. Not offered on Windows.</param>
 public sealed record SshHostStatus(
-    string Name, string Alias, bool Git, string? Target, string? Description, string? Problem, string? Key, bool HasKey,
+    string Name, string Alias, bool Git, string? Target, string? Label, string? Description, string? Problem, string? Key, bool HasKey,
     IReadOnlyList<HostKeyInfo> TrustedKeys, string? InstallOnServer, string? InstallFromThisPc);
 
 public sealed record HostKeyInfo(string Type, string Fingerprint);
@@ -67,6 +67,10 @@ public sealed record ExportKeyResult(IReadOnlyList<string> Files);
 /// <summary>A host of the app config. Empty fields are left out of the file and mean the default.</summary>
 /// <param name="Notify">Null: stays as it is stored. To switch it off, send one that is not enabled.</param>
 public sealed record HostForm(
-    string? Name, EHostKind Kind, string? SshAlias, string? Address, int Port, string? User, string? Key, string? ProjectsRoot, string? Description, NotifyConfig? Notify = null);
+    string? Name, EHostKind Kind, string? SshAlias, string? Address, int Port, string? User, string? Key, string? ProjectsRoot, string? Description, NotifyConfig? Notify = null,
+    string? Label = null);
+
+/// <param name="Label">Empty: none.</param>
+public sealed record HostLabelRequest(string? Label);
 
 public sealed record TrustRequest(IReadOnlyList<string> Fingerprints);

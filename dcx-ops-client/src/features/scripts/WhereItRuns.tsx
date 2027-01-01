@@ -1,6 +1,7 @@
 import { Code, Radio, Select, Stack, Text } from '@mantine/core'
 import type { AppConfig, ScriptConfig } from '../../api/types'
 import { hostLabel, hostOf, scriptHostOf } from '../remote-sessions/api'
+import { nameWithLabel } from '../ssh/names'
 
 interface WhereItRunsProps {
   config: AppConfig
@@ -14,11 +15,11 @@ interface WhereItRunsProps {
 export function WhereItRuns({ config, project, script, onChange, error }: WhereItRunsProps) {
   const host = scriptHostOf(config, project, script)
   const environments = config.projects.find(({ id }) => id === project)?.environments ?? []
-  const hosts = config.hosts.filter(({ kind }) => kind === 'remote').map(({ name }) => name)
+  const hosts = config.hosts.filter(({ kind }) => kind === 'remote')
   const value = script.environment ? `environment ${script.environment}` : hostOf(config, script.host) ? `host ${script.host}` : ''
   const options = [
     { value: '', label: 'This PC' },
-    ...hosts.map((name) => ({ value: `host ${name}`, label: name })),
+    ...hosts.map((host) => ({ value: `host ${host.name}`, label: nameWithLabel(host) })),
     ...environments.map(({ name, host: on, kind }) => ({
       value: `environment ${name}`,
       label: `the host of ${name} (${kind === 'local' ? 'this PC' : on ? hostLabel(hostOf(config, on)) : 'not known yet'})`,

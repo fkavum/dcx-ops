@@ -332,6 +332,30 @@ public sealed class SshTests : IDisposable
     }
 
     [Fact]
+    public async Task ALabel_IsKeptAndCleared_AlsoThatOfThisPc()
+    {
+        await _hosts.SaveAsync(null, Form("new") with { Address = "n.example.com", User = "root", Label = " prod " });
+        Assert.Equal("prod", LabelOf("new"));
+        await _hosts.SaveAsync("new", Form("newer") with { Address = "n.example.com", User = "root", Label = "prod" });
+        Assert.Equal("prod", LabelOf("newer"));
+        Assert.Equal("prod", _setup.GetStatus().Hosts.Single(host => host.Name == "newer").Label);
+
+        // This PC has no other settings, and stays an entry of its kind.
+        string sshConfig = File.ReadAllText(Home.ConfigFile);
+        _hosts.SetLabel("local", "laptop");
+        _hosts.SetLabel("newer", "dev");
+        Assert.Equal(("laptop", EHostKind.Local, "dev"), (LabelOf("local"), _app.Config.Current.Config.FindHost("local")!.Kind, LabelOf("newer")));
+        Assert.Equal(sshConfig, File.ReadAllText(Home.ConfigFile));
+        Assert.True(_setup.GetStatus().ConfigUpToDate);
+
+        _hosts.SetLabel("local", " ");
+        await _hosts.SaveAsync("newer", Form("newer") with { Address = "n.example.com", User = "root", Label = "" });
+        Assert.DoesNotContain("\"label\"", File.ReadAllText(_app.Paths.ConfigFile));
+
+        string? LabelOf(string name) => _app.Config.Current.Config.FindHost(name)!.Label;
+    }
+
+    [Fact]
     public async Task Hosts_WithUnusableValues_AreRefused_AndNothingIsWritten()
     {
         string before = File.ReadAllText(_app.Paths.ConfigFile);
@@ -348,6 +372,8 @@ public sealed class SshTests : IDisposable
                      (good with { Key = "../x" }, "letters"),
                      (good with { ProjectsRoot = "projects" }, "start with"),
                      (good with { Kind = EHostKind.Local }, "This PC"),
+                     (good with { Label = "my prod" }, "The label \"my prod\" may only hold"),
+                     (good with { Label = new string('x', 33) }, "at most 32"),
                  })
         {
             Assert.Contains(message, (await Assert.ThrowsAsync<ApiException>(() => _hosts.SaveAsync(null, form))).Message);
@@ -355,6 +381,8 @@ public sealed class SshTests : IDisposable
 
         await Assert.ThrowsAsync<ApiException>(() => _hosts.SaveAsync("local", good));
         await Assert.ThrowsAsync<ApiException>(() => _hosts.RemoveAsync("nope"));
+        Assert.Contains("may only hold", Assert.Throws<ApiException>(() => _hosts.SetLabel("local", "a/b")).Message);
+        Assert.Equal(404, Assert.Throws<ApiException>(() => _hosts.SetLabel("nope", "prod")).Status);
         Assert.Equal(before, File.ReadAllText(_app.Paths.ConfigFile));
     }
 

@@ -76,6 +76,23 @@ public sealed class ConfigTests : IDisposable
     }
 
     [Fact]
+    public void AHostWithoutALabel_IsFine_AndAWrongOneIsAWarning()
+    {
+        string longest = new('x', 32);
+        _app.WriteConfig($$"""
+            { "hosts": [ { "name": "old", "address": "a" }, { "name": "none", "label": "" }, { "name": "good", "label": "Prod-1.b_2" }, { "name": "longest", "label": "{{longest}}" },
+                         { "name": "blank", "label": "my prod" }, { "name": "long", "label": "{{longest}}x" }, { "name": "local", "kind": "local", "label": "local" } ] }
+            """);
+
+        ConfigSnapshot snapshot = _app.Config.Current;
+
+        Assert.Equal(EConfigStatus.Ok, snapshot.Status);
+        Assert.Equal([null, "", "Prod-1.b_2", longest, "my prod", longest + "x", "local"], snapshot.Config.Hosts.Select(host => host.Label));
+        Assert.Equal(["hosts/blank", "hosts/long"], snapshot.Warnings.Select(warning => warning.Split(':')[0]));
+        Assert.Contains("\"my prod\" may only hold letters", snapshot.Warnings[0]);
+    }
+
+    [Fact]
     public void Secrets_AreMasked_AndTheStoredConfigKeepsThem()
     {
         _app.WriteConfig("""

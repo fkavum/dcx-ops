@@ -338,6 +338,14 @@ public sealed class ProjectEditTests : IDisposable
     [InlineData("""{ "name": "a", "type": "choice", "list": "x", "choices": ["y"] }""", "args[0].list: either a list of the project or choices of its own, not both")]
     [InlineData("""{ "name": "a", "type": "host", "list": "x" }""", "args[0].list: only for the type choice")]
     [InlineData("""{ "name": "a", "type": "secret", "variable": "A", "list": "x" }""", "args[0].list: only for the type choice")]
+    [InlineData("""{ "name": "a", "type": "hostLabel" }""", "args[0].host: enter the name of the argument of the type host whose machine is meant")]
+    [InlineData("""{ "name": "a", "type": "hostLabel", "host": "far" }""", "args[0].host: there is no argument \"far\" in this script")]
+    [InlineData("""{ "name": "a", "type": "hostLabel", "host": "b" }, { "name": "b" }""", "args[0].host: the argument \"b\" is not of the type host")]
+    [InlineData("""{ "name": "a", "type": "hostLabel", "host": "a" }""", "args[0].host: the argument \"a\" is not of the type host")]
+    [InlineData("""{ "name": "b", "type": "host" }, { "name": "a", "type": "hostLabel", "host": "b", "format": "--a" }""", "args[1].format: must hold {value}, which stands for the label")]
+    [InlineData("""{ "name": "b", "type": "host" }, { "name": "a", "type": "hostLabel", "host": "b", "default": "prod", "kinds": ["local"] }""", "args[1].kinds: only for the type host", "args[1].default: the label is that of the chosen machine, so it has no default")]
+    [InlineData("""{ "name": "b", "type": "host", "host": "b" }""", "args[0].host: only for the type hostLabel")]
+    [InlineData("""{ "name": "a", "type": "secret", "variable": "A", "host": "b" }""", "args[0].host: only for the type hostLabel")]
     [InlineData("""{ "name": "a", "type": "flag", "format": "--a", "multiline": true }""", "args[0].multiline: only for the type secret")]
     public async Task WrongArguments_AreRefusedAtTheirField(string arg, params string[] expected) =>
         Assert.Equal(expected, await RefusedAsync("POST", "projects/shop/scripts", $$"""{ "id": "n", "path": "n.sh", "args": [ {{arg}} ] }"""));
@@ -455,6 +463,71 @@ public sealed class ProjectEditTests : IDisposable
         // Written by hand: on the list of broken references.
         _app.WriteProject("other", """{ "id": "other", "scripts": [ { "id": "s", "path": "s.sh", "args": [ { "name": "m", "type": "host", "default": "gone" } ] } ] }""");
         Assert.Contains("projects/other/scripts/s/args/m: host \"gone\" is not in hosts", _app.Config.Current.Warnings);
+    }
+
+    [Fact]
+    public async Task ALabelArgument_IsStored_AndFollowsItsArgument_NotAHostOfThatName()
+    {
+        File.WriteAllText(_app.PathOf("tool.sh"), "");
+        // The argument is called as the host is.
+        const string host = """{ "name": "far", "kind": "remote", "address": "far.example", "port": 22, "user": "me", "label": "prod" }""";
+        await OkAsync("PUT", "ssh/hosts/far", host);
+        await OkAsync("POST", "projects/shop/scripts", """
+            { "id": "tool", "path": "../tool.sh", "args": [ { "name": "label", "type": "hostLabel", "host": "far", "format": "--labeled {value}" }, { "name": "far", "type": "host", "format": "--on={value}", "default": "far" } ] }
+            """);
+        Assert.EndsWith("tool.sh --labeled prod --on=far", await CommandAsync("{}"));
+        Assert.EndsWith("tool.sh", await CommandAsync("""{ "far": "" }"""));
+
+        await OkAsync("PUT", "ssh/hosts/far", host.Replace("\"far\"", "\"server\""));
+        Assert.Equal(("far", "server"), (Label.Host, Shop.FindScript("tool")!.Args[1].Default));
+        Assert.Equal("prod", _app.Config.Current.Config.FindHost("server")!.Label);
+        Assert.EndsWith("tool.sh --labeled prod --on=server", await CommandAsync("{}"));
+        Assert.DoesNotContain("projects/shop/scripts/tool/args/label", await UsedByAsync("ssh/hosts/server"));
+
+        // A new name of the argument is followed, sent alone, among all, or together with what refers to it.
+        await OkAsync("PUT", "projects/shop/scripts/tool/args/far", """{ "name": "machine" }""");
+        Assert.Equal("machine", Label.Host);
+        await OkAsync("PUT", "projects/shop/scripts/tool", """{ "args": [ { "name": "label" }, { "name": "target", "was": "machine" } ] }""");
+        Assert.Equal("target", Label.Host);
+        await OkAsync("PUT", "projects/shop/scripts/tool", """{ "args": [ { "name": "label", "host": "goal" }, { "name": "goal", "was": "target" } ] }""");
+        Assert.Equal("goal", Label.Host);
+        Assert.Equal(["scripts/tool/args/label"], await UsedByAsync("projects/shop/scripts/tool/args/goal"));
+
+        // The label can be taken away at any time, also that of this PC be set.
+        await OkAsync("PUT", "ssh/hosts/server/label", """{ "label": "" }""");
+        Assert.EndsWith("tool.sh --on=server", await CommandAsync("{}"));
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync("PUT", "ssh/hosts/nobody/label", """{ "label": "x" }""")).Status);
+        await OkAsync("PUT", "ssh/hosts/server/label", """{ "label": "dev" }""");
+        Assert.Equal("dev", (await OkAsync("GET", "config"))["config"]!["hosts"]!.AsArray().Single(item => item!["name"]!.ToString() == "server")!["label"]!.ToString());
+
+        // A draft, and one that was written by hand and names nothing.
+        const string draft = """ "draft": { "args": [ { "name": "goal" }, { "name": "label", "format": "-l {value}" } ] } """;
+        Assert.EndsWith("tool.sh --on=server -l dev", (await OkAsync("POST", "scripts/preview", $$"""{ "project": "shop", "script": "tool", {{draft}} }"""))["commandLine"]!.ToString());
+        _app.WriteProject("other", """{ "id": "other", "scripts": [ { "id": "s", "path": "s.sh", "args": [ { "name": "l", "type": "hostLabel", "host": "gone" } ] } ] }""");
+        Assert.Contains("projects/other/scripts/s/args/l: there is no argument \"gone\" in this script", _app.Config.Current.Warnings);
+
+        async Task<string> CommandAsync(string args) =>
+            (await OkAsync("POST", "scripts/preview", $$"""{ "project": "shop", "script": "tool", "args": {{args}} }"""))["commandLine"]!.ToString();
+    }
+
+    private ScriptArgConfig Label => Shop.FindScript("tool")!.Args.Single(arg => arg.Name == "label");
+
+    [Fact]
+    public async Task AStartWithoutTheMachine_HasNoLabelEither()
+    {
+        File.WriteAllText(_app.PathOf("up.sh"), "");
+        Directory.CreateDirectory(_app.PathOf("shop"));
+        await OkAsync("PUT", "ssh/hosts/far/label", """{ "label": "prod" }""");
+        await OkAsync("PUT", "projects/shop/scripts/up", """
+            { "path": "../up.sh", "args": [ { "name": "fast" }, { "name": "label", "type": "hostLabel", "host": "machine", "format": "--labeled={value}" }, { "name": "machine", "type": "host", "default": "far" } ] }
+            """);
+        JsonObject preview = await OkAsync("POST", "services/shop/preview", """{ "mode": "docker" }""");
+        Assert.EndsWith("up.sh --labeled=prod far", preview["steps"]![0]!["commandLine"]!.ToString());
+
+        // As for a launcher, which gets the arguments without the omitted ones.
+        var commands = new ServiceCommands(_app.Config.Current.Config, Shop);
+        Assert.Equal(["--labeled=prod", "far"], commands.Script(Shop.Scripts[0], null, ["fast"]).Args.Skip(1));
+        Assert.Empty(commands.Script(Shop.Scripts[0], null, ["machine"]).Args.Skip(1));
     }
 
     [Fact]

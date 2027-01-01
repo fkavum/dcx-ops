@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, type FieldError } from '../../api/client'
 import type { ChoiceListConfig, JobInfo, NotifyEnd, ScriptArgConfig, ScriptConfig } from '../../api/types'
 import { usePathReport } from '../settings/api'
+import { hasField } from './formats'
 
 // Twins of Features/Scripts/ScriptsController.cs
 
@@ -74,7 +75,7 @@ function changeSecrets(args: ScriptArgConfig[], values: ArgValues, change: (valu
 export const defaultValue = (arg: Pick<ScriptArgConfig, 'type' | 'default'>) => arg.default ?? (arg.type === 'flag' ? 'false' : '')
 
 export const defaultValues = (script: ScriptConfig): ArgValues =>
-  Object.fromEntries(script.args.filter(({ type }) => type !== 'fixed').map((arg) => [arg.name, defaultValue(arg)]))
+  Object.fromEntries(script.args.filter(({ type }) => hasField(type)).map((arg) => [arg.name, defaultValue(arg)]))
 
 /** For showing them: an argument that names a list of the project gets its choices, and its label when it has none. The backend does the same (ScriptArgConfig.ChoicesOf). */
 export const withLists = (args: ScriptArgConfig[], lists: Record<string, ChoiceListConfig> | undefined): ScriptArgConfig[] =>

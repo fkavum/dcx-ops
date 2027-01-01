@@ -1,6 +1,6 @@
 import { changedFields } from '../../api/projectForm'
 import type { ScriptArgConfig, ScriptConfig } from '../../api/types'
-import { takesSeveral } from './formats'
+import { hasField, takesSeveral } from './formats'
 
 // What the editor works on: a script with keys that stay while names are typed, and texts where a number may be unfinished.
 
@@ -14,6 +14,8 @@ export interface ArgDraft extends Omit<ScriptArgConfig, 'choices' | 'choiceLabel
   key: string
   /** The stored name, so that what refers to the argument follows a new one. */
   was?: string
+  /** Of a hostLabel: the key of the argument that "host" names, so that it is still this one while names are typed. Missing: there is none of that name. */
+  hostKey?: string
   choices: ChoiceDraft[]
   min: string
   max: string
@@ -27,7 +29,7 @@ let count = 0
 export const newKey = () => `new ${++count}`
 
 const emptyArg: Omit<ScriptArgConfig, 'name'> = {
-  label: null, help: null, type: 'text', format: '{value}', required: false, default: null, choices: [], choiceLabels: {}, multiple: false, separator: null, min: null, max: null, variable: null, kinds: [], list: null, multiline: false,
+  label: null, help: null, type: 'text', format: '{value}', required: false, default: null, choices: [], choiceLabels: {}, multiple: false, separator: null, min: null, max: null, variable: null, kinds: [], host: null, list: null, multiline: false,
 }
 
 export const emptyScript: ScriptConfig = {
@@ -44,15 +46,17 @@ const toArgDraft = ({ choices, choiceLabels, min, max, ...arg }: ScriptArgConfig
   max: max === null ? '' : String(max),
 })
 
+const linkHosts = (args: ArgDraft[]) => args.map((arg) => (arg.type === 'hostLabel' ? { ...arg, hostKey: args.find(({ name }) => name === arg.host)?.key } : arg))
+
 export const newArg = (arg: Partial<ScriptArgConfig>): ArgDraft => toArgDraft({ name: '', ...emptyArg, ...arg })
 
-export const toDraft = (script: ScriptConfig): ScriptDraft => ({ ...script, args: script.args.map((arg) => toArgDraft(arg, arg.name)) })
+export const toDraft = (script: ScriptConfig): ScriptDraft => ({ ...script, args: linkHosts(script.args.map((arg) => toArgDraft(arg, arg.name))) })
 
 const toNumber = (text: string) => (text.trim() === '' ? null : Number.isFinite(Number(text)) ? Number(text) : text)
 
 /** As the config has it, without what means nothing for the type. */
-function toArg(arg: ArgDraft) {
-  const { key: _, was, min, max, ...rest } = arg
+function toArg(arg: ArgDraft, _index: number, all: ArgDraft[]) {
+  const { key: _, was, hostKey, min, max, ...rest } = arg
   const list = arg.type === 'choice' ? arg.list : null
   // Its own choices stay in the draft, for who goes back to them.
   const choices = arg.type === 'choice' && !list ? arg.choices.map((choice) => ({ value: choice.value.trim(), label: choice.label.trim() })) : []
@@ -60,13 +64,14 @@ function toArg(arg: ArgDraft) {
   return {
     ...rest,
     name: arg.name.trim(),
-    required: arg.required && arg.type !== 'flag' && arg.type !== 'fixed',
-    default: arg.type === 'fixed' || arg.type === 'secret' ? null : arg.default,
+    required: arg.required && arg.type !== 'flag' && hasField(arg.type),
+    default: !hasField(arg.type) || arg.type === 'secret' ? null : arg.default,
     format: arg.type === 'secret' ? '{value}' : arg.format,
     variable: arg.type === 'secret' ? arg.variable : null,
     multiline: arg.type === 'secret' && arg.multiline,
     list,
     kinds: arg.type === 'host' ? arg.kinds : [],
+    host: arg.type === 'hostLabel' ? (all.find(({ key }) => key === hostKey)?.name.trim() ?? arg.host) : null,
     choices: choices.map(({ value }) => value),
     choiceLabels: Object.fromEntries(choices.filter(({ value, label }) => value && label && label !== value).map(({ value, label }) => [value, label])),
     multiple,
@@ -105,9 +110,9 @@ export function fromJson(json: Record<string, unknown>, stored: ScriptConfig | u
   const script = pick(emptyScript, json)
   return {
     ...script,
-    args: script.args.map((given) => {
+    args: linkHosts(script.args.map((given) => {
       const arg = pick({ name: '', ...emptyArg }, given as unknown as Record<string, unknown>)
       return toArgDraft(arg, stored?.args.some(({ name }) => name === arg.name) ? arg.name : undefined)
-    }),
+    })),
   }
 }

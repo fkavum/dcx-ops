@@ -49,12 +49,12 @@ public sealed class SshSetupService(
             StoredKey? key = stored.FirstOrDefault(key => key.Name == keyName);
             if (SshHosts.FindProblem(config, host) is { } problem)
             {
-                return new SshHostStatus(host.Name, host.Alias, git, null, host.Description, problem, keyName, key != null, [], null, null);
+                return new SshHostStatus(host.Name, host.Alias, git, null, host.Label, host.Description, problem, keyName, key != null, [], null, null);
             }
 
             string? script = git || key == null ? null : InstallScript.For(key.Key, SshKeyService.Comment);
             return new SshHostStatus(
-                host.Name, host.Alias, git, $"{host.User}@{host.Address}{(host.Port == 22 ? "" : $":{host.Port}")}", host.Description, null, keyName, key != null,
+                host.Name, host.Alias, git, $"{host.User}@{host.Address}{(host.Port == 22 ? "" : $":{host.Port}")}", host.Label, host.Description, null, keyName, key != null,
                 HostKeys.Find(knownHosts, HostKeys.NameOf(host)).Select(known => new HostKeyInfo(known.Type, known.Fingerprint)).ToList(),
                 script, script == null || OperatingSystem.IsWindows() ? null : InstallScript.FromThisPc(host, home, script));
         }

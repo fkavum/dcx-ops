@@ -53,6 +53,7 @@ Passed in the order of the list. The form shows switches below the other fields.
 | Number | `number` | text | as for text | `3` | refused when it is no number, or not between `min` and `max` |
 | Choice | `choice` | dropdown | as for text | | the value; `choiceLabels` says what is shown instead. The values are its own, or [a list](#lists-a-dropdown-for-several-scripts) of the project |
 | Host | `host` | dropdown | as for text | | the name of a host, see [below](#hosts-as-an-argument) |
+| Label of the host | `hostLabel` | none | as for text | | the label of the machine chosen in an argument of the type `host`, see [below](#the-label-of-the-chosen-host) |
 | Always passed | `fixed` | none | `--yes` | | `--yes` |
 | Secret | `secret` | masked; with `multiline` a text area | none | | nothing on the command line: an environment variable, see [below](#secrets) |
 | Extra arguments | `extra` | text | `{value}` | `-v "x y"` | `-v 'x y'`: split like a shell does, nothing is expanded; the format applies to each word |
@@ -84,11 +85,29 @@ A dropdown that more than one script has is defined once, in the file of the pro
 ### Hosts as an argument
 
 The dropdown of the type `host` has the hosts of General / Hosts / SSH, in their order: this PC when it is listed there (kind `local`) and the remote ones, never git servers.
-`"kinds": ["remote"]` or `["local"]` offers only these. A new host is there at once, without a change to the script. Below each name is its description.
+`"kinds": ["remote"]` or `["local"]` offers only these. A new host is there at once, without a change to the script. A host with a [label](ssh.md#labels) shows it beside its name, like `dev-server (prod)`; below it is its description.
 
 - The script gets the **name** and decides what to do with it; it still runs where the script itself says. In the app's ssh config a host is called by its `sshAlias`, which is the name unless another one is set.
 - Checked before every run: a name that is no host, or one of another kind, is refused.
 - A `default` follows when the host is renamed, and a host that is one cannot be removed. One that is not there is listed under the broken references.
+
+### The label of the chosen host
+
+A script that has to know what a machine is (a test server, the live one) should not conclude that from its name. Give the machine a [label](ssh.md#labels), and pass it on:
+
+```json
+{ "name": "machine", "type": "host", "format": "--machine {value}" },
+{ "name": "label", "type": "hostLabel", "host": "machine", "format": "--labeled {value}" }
+```
+
+With `dev-server` chosen, whose label is `test`, the script gets `--machine dev-server --labeled test`.
+
+- `host` is the **name of the argument** in which the machine is chosen, not that of a machine. It is in the same script, before or after this one; the place in the list is the place on the command line.
+- No field in the form; the command below the form shows what is passed. Nothing can be entered for it, so the script gets what General / Hosts / SSH says at that moment.
+- **Left out altogether** when the machine has no label, or no machine is chosen. A script that needs to know treats that as "not known".
+- A label that was written into the file by hand and cannot be one (with a blank, too long) is a problem: the script is refused.
+- A new name of the other argument is followed. It cannot be removed while a label needs it. One that is not there, or not of the type `host`, is a problem of this argument, and the script is refused.
+- When a launcher starts without the other argument (`omitArgs`), its label is left out, too.
 
 ## Secrets
 

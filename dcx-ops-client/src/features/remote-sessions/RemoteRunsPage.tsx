@@ -4,7 +4,8 @@ import { Link, Route, Routes, useParams } from 'react-router-dom'
 import type { AppConfig } from '../../api/types'
 import type { GeneralSectionProps } from '../../app/sections'
 import { Page } from '../../components/Page'
-import { hostLabel, scriptHostOf } from './api'
+import { nameWithLabel } from '../ssh/names'
+import { scriptHostOf } from './api'
 import { RemoteRunView } from './RemoteRunView'
 import { SessionsPanel } from './SessionsPanel'
 
@@ -38,9 +39,9 @@ function HostList({ config }: GeneralSectionProps) {
           <Text c="dimmed" fz="sm">
             Also look on
           </Text>
-          {more.map(({ name }) => (
-            <Button key={name} variant="default" onClick={() => setAdded([...added, name])}>
-              {hostLabel(name)}
+          {more.map((host) => (
+            <Button key={host.name} variant="default" onClick={() => setAdded([...added, host.name])}>
+              {nameWithLabel(host)}
             </Button>
           ))}
         </Group>

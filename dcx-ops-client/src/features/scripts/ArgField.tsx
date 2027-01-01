@@ -3,6 +3,7 @@ import { useConfig } from '../../api/hooks'
 import type { ScriptArgConfig } from '../../api/types'
 import { SecretInput } from '../../components/SecretInput'
 import { SecretTextarea } from '../../components/SecretTextarea'
+import { nameWithLabel } from '../ssh/names'
 
 interface ArgFieldProps {
   arg: ScriptArgConfig
@@ -54,7 +55,7 @@ function HostSelect({ kinds, ...select }: SelectProps & Pick<ScriptArgConfig, 'k
   return (
     <Select
       {...select}
-      data={hosts.map(({ name }) => name)}
+      data={hosts.map((host) => ({ value: host.name, label: nameWithLabel(host) }))}
       renderOption={({ option }) => (
         <div>
           <Text fz="xs">{option.label}</Text>

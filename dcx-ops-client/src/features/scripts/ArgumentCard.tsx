@@ -5,7 +5,7 @@ import { withLists, type ArgumentPreview } from './api'
 import { ArgField } from './ArgField'
 import { ChoicesField } from './ChoicesField'
 import { toScript, type ArgDraft, type ScriptDraft } from './draft'
-import { argTypes, followName, formatFor, formatKinds, readFormat, takesSeveral, takesValue, titleOf, variableFor, writeFormat, type FormatKind } from './formats'
+import { argTypes, followName, formatFor, formatKinds, hasField, readFormat, takesSeveral, takesValue, titleOf, variableFor, writeFormat, type FormatKind } from './formats'
 
 interface ArgumentCardProps {
   script: ScriptDraft
@@ -66,6 +66,9 @@ function ArgumentFields({ script, lists, index, preview, onChange, errorOf }: Pi
   const kinds = formatKinds(arg.type)
   const hasValue = takesValue(arg.type)
   const isSecret = arg.type === 'secret'
+  const isLabel = arg.type === 'hostLabel'
+  const hostArgs = script.args.filter((other) => other !== arg && other.type === 'host')
+  const machine = script.args.find(({ key }) => key === arg.hostKey)
 
   return (
     <Stack gap="sm" className="argument-body">
@@ -95,7 +98,7 @@ function ArgumentFields({ script, lists, index, preview, onChange, errorOf }: Pi
           value={arg.type}
           onChange={(value) => {
             const type = value as ArgDraft['type']
-            onChange({ type, format: formatFor(type, arg.name, arg.format), variable: type === 'secret' ? variableFor(arg.name) : null, default: null, multiple: arg.multiple && takesSeveral(type) })
+            onChange({ type, format: formatFor(type, arg.name, arg.format), variable: type === 'secret' ? variableFor(arg.name) : null, default: null, multiple: arg.multiple && takesSeveral(type), hostKey: type === 'hostLabel' ? hostArgs[0]?.key : undefined })
           }}
         />
       </SimpleGrid>
@@ -143,6 +146,25 @@ function ArgumentFields({ script, lists, index, preview, onChange, errorOf }: Pi
         />
       )}
 
+      {isLabel && (
+        <Select
+          label="Label of the machine chosen in"
+          withAsterisk
+          description={hostArgs.length > 0 ? 'Set in General / Hosts / SSH. Without a label there, this argument is left out' : 'Add an argument of the type Host first: the machine is chosen there'}
+          allowDeselect={false}
+          placeholder="none"
+          // One that is gone or of another type now: still shown, so that it can be exchanged.
+          data={[
+            ...hostArgs.map(({ key, name }) => ({ value: key, label: name || 'no name yet' })),
+            ...(machine && !hostArgs.includes(machine) ? [{ value: machine.key, label: `${machine.name} (not of the type Host)` }] : []),
+            ...(!machine && arg.host ? [{ value: arg.host, label: `${arg.host} (not there)` }] : []),
+          ]}
+          value={machine?.key ?? arg.host}
+          error={errorOf('host')}
+          onChange={(key) => hostArgs.some((other) => other.key === key) && onChange({ hostKey: key! })}
+        />
+      )}
+
       {isSecret ? (
         <>
           <TextInput label="Given as the environment variable" withAsterisk placeholder="e.g. BUILD_PASSWORD" styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }} {...text(arg.variable)} error={errorOf('variable')} onChange={(event) => onChange({ variable: event.currentTarget.value.trim() })} />
@@ -176,7 +198,7 @@ function ArgumentFields({ script, lists, index, preview, onChange, errorOf }: Pi
           <Text fz="xs" c="dimmed" mt={-6}>
             {hasValue && (
               <>
-                <Code>{'{value}'}</Code> stands for what is entered.{' '}
+                <Code>{'{value}'}</Code> stands for {isLabel ? 'the label' : 'what is entered'}.{' '}
               </>
             )}
             A space separates two arguments; quotes keep words together.
@@ -217,7 +239,7 @@ function ArgumentFields({ script, lists, index, preview, onChange, errorOf }: Pi
         </SimpleGrid>
       )}
 
-      {arg.type !== 'fixed' && (
+      {hasField(arg.type) && (
         <>
           {!isSecret && (
             <div>

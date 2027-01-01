@@ -106,9 +106,11 @@ Things that are easy to get wrong:
 - To read from a database inside a request use `MysqlSessions.ReadAsync` (`Features/Mysql/Viewer`): a read-only session with limits. Statements of
   the user go through `SqlGuard.Check` first. See [mysql.md](mysql.md).
 - `HostConfig.Alias` is `SshAlias`, or `Name` when that is empty. Use it for ssh.
+- `HostConfig.Label` is a word of the user's for what the machine is. The app concludes nothing from it; it is shown and passed to scripts. In the client a machine to choose is written with `nameWithLabel` (`features/ssh/names.ts`).
+- `host` of an argument of the type `hostLabel` is the name of an argument, everywhere else `host` is that of a host. What looks for hosts in the text of the config leaves it out (`exceptType` of `ConfigText.ReplaceValues` and `FindValues`).
 - `ScriptArgConfig`: `ScriptArguments.Build` (`Features/Scripts`) turns values into arguments, in list order: use it, never `Format` by itself. A format with a space is several
   arguments (`ArgumentFormat.Words`), and `Multiple` has a value per line (`SplitValues`). An empty value passes nothing; `Default` of a flag is `"true"`/`"false"`. Secrets are not in it: `ScriptArguments.Secrets`
-  gives them as variables, for `ScriptCommand.Secrets` (never into `Env`, which is written to a file for `screen`). Give `Build` the `Hosts` of the config: without them every value of the type `host` is refused; and the `Lists` of the project: an argument with a `List` has no `Choices` of its own, so read them with `ChoicesOf(lists)`, and its name with `LabelOf(lists)`. In the client `withLists` (`features/scripts/api.ts`) fills them in for a form.
+  gives them as variables, for `ScriptCommand.Secrets` (never into `Env`, which is written to a file for `screen`). Give `Build` the `Hosts` of the config: without them every value of the type `host` is refused, and there are no labels; and the `Lists` of the project: an argument with a `List` has no `Choices` of its own, so read them with `ChoicesOf(lists)`, and its name with `LabelOf(lists)`. In the client `withLists` (`features/scripts/api.ts`) fills them in for a form.
 - `ScriptConfig.WindowsPath` replaces `Path` on Windows, for local scripts. `WorkingDirectory` defaults to the script's folder.
 - The date in a log path is `LogPath` (`Fill`, `FindProblem`).
 - `RepoConfig.Folder` is relative to `ProjectsRoot`, not to `RootPath`; compare and check folders with `RepoFolder`. `AppConfig.AllRepos()` has them all.

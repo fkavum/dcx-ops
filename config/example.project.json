@@ -123,7 +123,7 @@
       "path": "tools/run-all.sh",
       "windowsPath": "tools/run-all.cmd", // used instead of "path" on Windows
       "args": [
-        // Each entry is one field of the run form, passed in this order. type: text (default) | number | choice | host | flag |
+        // Each entry is one field of the run form, passed in this order. type: text (default) | number | choice | host | hostLabel | flag |
         // extra (free text, may be several arguments) | fixed (always passes "format", no field) | secret.
         // {projectsRoot} in format, default or choices, and in "env", becomes the projects folder of the machine it runs on.
         { "name": "windows", "type": "choice", "choices": ["auto", "tabs", "panes"], "format": "--windows={value}", "default": "auto" },
@@ -159,6 +159,9 @@
         { "name": "kind", "type": "choice", "list": "machine-kind", "format": "--kind={value}", "default": "dev" },
         // "host": a dropdown with the hosts of the main config; passes the name. "kinds": local, remote; default both, never git.
         { "name": "machine", "type": "host", "format": "--machine={value}", "kinds": ["remote"], "default": "build-box" },
+        // "hostLabel": no field in the form. Passes the "label" that the machine chosen in the argument "host" has in the main config; left out
+        // when it has none, or no machine is chosen. "host" is the name of an argument of the type host, not of a machine.
+        { "name": "label", "type": "hostLabel", "host": "machine", "format": "--labeled {value}" },
         // "secret": a masked field, given to the script as this environment variable. Never stored, so it has no default.
         { "name": "signing password", "type": "secret", "variable": "SIGNING_PASSWORD", "help": "empty: the script asks" },
         // "multiline": a text with line breaks. The form has a larger field, which also reads a file.

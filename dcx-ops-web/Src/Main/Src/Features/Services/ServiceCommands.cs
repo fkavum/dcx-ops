@@ -45,15 +45,17 @@ public sealed class ServiceCommands(AppConfig config, ProjectConfig project)
 
     public static ProcessSpec StopContainer(string container) => new("docker", "stop", container);
 
-    /// <param name="omitted">Names of arguments that are left out.</param>
+    /// <param name="omitted">Names of arguments that are left out; with one of the type host also the labels of its machine.</param>
     /// <param name="added">Passed after the others.</param>
     public ProcessSpec Script(ScriptConfig script, IReadOnlyDictionary<string, string>? values, IReadOnlyCollection<string>? omitted = null, IReadOnlyCollection<string>? added = null)
     {
         ScriptPath(script); // says so when it is missing
-        var used = new ScriptConfig { Name = script.Name, Args = script.Args.Where(arg => omitted?.Contains(arg.Name) != true).ToList() };
+        var used = new ScriptConfig { Name = script.Name, Args = script.Args.Where(arg => !IsOmitted(arg.Name) && !(arg.Type == EScriptArgType.HostLabel && IsOmitted(arg.Host))).ToList() };
         Dictionary<string, string?> given = (values ?? new Dictionary<string, string>()).ToDictionary(item => item.Key, item => (string?)item.Value);
         List<string> args = [..ScriptArguments.Build(used, given, config.Hosts, project.Lists), ..added ?? []];
         return (ScriptCommand.Local(script, _paths, args, OperatingSystem.IsWindows()) with { Secrets = ScriptArguments.Secrets(used, given) }).ToProcess();
+
+        bool IsOmitted(string? name) => name != null && omitted?.Contains(name) == true;
     }
 
     /// <summary>A script of the project that runs on this PC.</summary>

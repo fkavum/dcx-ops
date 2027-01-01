@@ -8,6 +8,7 @@ import { FormDialog } from '../../components/FormDialog'
 import { renameOpenLogs } from '../logs/selection'
 import { useSshStatus } from '../ssh/api'
 import { HostDialog } from '../ssh/HostDialog'
+import { nameWithLabelOf } from '../ssh/names'
 
 const kinds: { value: EnvironmentKind; label: string }[] = [
   { value: 'development', label: 'Development' },
@@ -101,7 +102,7 @@ export function EnvironmentDialog({ config, project, environment, onClose }: Env
                 label="Host"
                 description="The server it runs on: its logs and scripts are reached there"
                 allowDeselect={false}
-                data={[{ value: '', label: 'Not known yet' }, ...hosts.map((name) => ({ value: name, label: name })), { value: 'local', label: 'This PC' }]}
+                data={[{ value: '', label: 'Not known yet' }, ...hosts.map((name) => ({ value: name, label: nameWithLabelOf(config.hosts, name) })), { value: 'local', label: 'This PC' }]}
                 value={values.host}
                 error={errorOf('host')}
                 onChange={(host) => set({ host: host ?? '' })}

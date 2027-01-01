@@ -5,6 +5,7 @@ import type { AppConfig, MysqlTargetConfig } from '../../api/types'
 import { findEnvironment } from '../../components/environments'
 import { ErrorNote } from '../../components/ErrorNote'
 import { ContainerField } from '../logs/edit/ContainerField'
+import { nameWithLabelOf } from '../ssh/names'
 import { serverNameOf, testTarget, useBucket, useTargetChanges, useTargets, type TargetForm } from './api'
 import { useBackups } from './backups/api'
 import { BackupDialog } from './backups/BackupDialog'
@@ -92,7 +93,7 @@ export function TargetDialog({ config, target, start, onClose }: TargetDialogPro
               label="Host"
               description="Where Docker or the MySQL client runs"
               allowDeselect={false}
-              data={[{ value: '', label: 'This PC' }, ...hosts.map((name) => ({ value: name, label: name }))]}
+              data={[{ value: '', label: 'This PC' }, ...hosts.map((name) => ({ value: name, label: nameWithLabelOf(config.hosts, name) }))]}
               value={form.host}
               onChange={(host) => change({ host: host ?? '' })}
             />

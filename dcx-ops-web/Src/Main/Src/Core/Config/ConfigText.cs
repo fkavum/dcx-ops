@@ -84,8 +84,9 @@ public static class ConfigText
     /// <summary>Changes a reference: the text values of all properties called <paramref name="property"/>.</summary>
     /// <param name="section">Only inside this top-level section.</param>
     /// <param name="ofType">Only in objects whose "type" is this: the "default" of an argument is a host only for one type.</param>
+    /// <param name="exceptType">Not in objects whose "type" is this: "host" of an argument that passes a label names another argument.</param>
     /// <returns>The same text when there is nothing to change.</returns>
-    public static string ReplaceValues(string json, string property, string from, string to, string? section = null, string? ofType = null)
+    public static string ReplaceValues(string json, string property, string from, string to, string? section = null, string? ofType = null, string? exceptType = null)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(json);
         Range? inside = section == null ? .. : FindSection(bytes, section);
@@ -100,7 +101,7 @@ public static class ConfigText
         bool isProperty = false, isType = false;
         int objects = 0;
         Stack<int> open = [];
-        HashSet<int> typed = []; // "type" may come after the property
+        Dictionary<int, string?> types = []; // "type" may come after the property
         while (reader.Read())
         {
             if (reader.TokenType == JsonTokenType.StartObject)
@@ -111,9 +112,9 @@ public static class ConfigText
             {
                 open.Pop();
             }
-            else if (isType && reader.TokenType == JsonTokenType.String && string.Equals(reader.GetString(), ofType, StringComparison.OrdinalIgnoreCase))
+            else if (isType && reader.TokenType == JsonTokenType.String)
             {
-                typed.Add(open.Peek());
+                types[open.Peek()] = reader.GetString();
             }
 
             if (isProperty && reader.TokenType == JsonTokenType.String && reader.GetString() == from
@@ -131,7 +132,7 @@ public static class ConfigText
         }
 
         // From the end, so that the earlier positions stay right.
-        foreach (Range range in found.Where(item => ofType == null || typed.Contains(item.Owner)).Select(item => item.Text).Reverse())
+        foreach (Range range in found.Where(item => IsMeant(types.GetValueOrDefault(item.Owner), ofType, exceptType)).Select(item => item.Text).Reverse())
         {
             bytes = Encoding.UTF8.GetBytes(Splice(bytes, range, JsonSerializer.Serialize(to, WriteOptions)));
         }
@@ -183,10 +184,14 @@ public static class ConfigText
 
     /// <summary>Where <paramref name="property"/> has this value, as "projects/my-app/scripts/build".</summary>
     /// <param name="ofType">As for <see cref="ReplaceValues"/>.</param>
-    public static IReadOnlyList<string> FindValues(string json, string property, string value, string? ofType = null) =>
-        Find(json, property, item => item.ValueKind == JsonValueKind.String && item.GetString() == value, ofType);
+    /// <param name="exceptType">As for <see cref="ReplaceValues"/>.</param>
+    public static IReadOnlyList<string> FindValues(string json, string property, string value, string? ofType = null, string? exceptType = null) =>
+        Find(json, property, item => item.ValueKind == JsonValueKind.String && item.GetString() == value, ofType, exceptType);
 
-    private static IReadOnlyList<string> Find(string json, string property, Func<JsonElement, bool> isIt, string? ofType = null)
+    private static bool IsMeant(string? type, string? ofType, string? exceptType) =>
+        (ofType == null || ofType.Equals(type, StringComparison.OrdinalIgnoreCase)) && (exceptType == null || !exceptType.Equals(type, StringComparison.OrdinalIgnoreCase));
+
+    private static IReadOnlyList<string> Find(string json, string property, Func<JsonElement, bool> isIt, string? ofType = null, string? exceptType = null)
     {
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         List<string> found = [];
@@ -197,11 +202,12 @@ public static class ConfigText
         {
             if (element.ValueKind == JsonValueKind.Object)
             {
-                bool isOfType = ofType == null || element.EnumerateObject().Any(item => item.Name.Equals("type", StringComparison.OrdinalIgnoreCase)
-                    && item.Value.ValueKind == JsonValueKind.String && ofType.Equals(item.Value.GetString(), StringComparison.OrdinalIgnoreCase));
+                string? type = element.EnumerateObject().Where(item => item.Name.Equals("type", StringComparison.OrdinalIgnoreCase) && item.Value.ValueKind == JsonValueKind.String)
+                    .Select(item => item.Value.GetString()).LastOrDefault();
+                bool isMeant = IsMeant(type, ofType, exceptType);
                 foreach (JsonProperty item in element.EnumerateObject())
                 {
-                    if (isOfType && string.Equals(item.Name, property, StringComparison.OrdinalIgnoreCase) && isIt(item.Value))
+                    if (isMeant && string.Equals(item.Name, property, StringComparison.OrdinalIgnoreCase) && isIt(item.Value))
                     {
                         found.Add(path);
                     }

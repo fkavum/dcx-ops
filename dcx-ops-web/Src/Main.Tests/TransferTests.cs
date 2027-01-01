@@ -53,6 +53,7 @@ public sealed class TransferTests : IDisposable
         Assert.True(Directory.Exists(_new.Root));
         AppConfig config = _new.Files.Config.Current.Config;
         Assert.Equal(_new.Root, config.ProjectsRoot);
+        Assert.Equal(["prod", null], config.Hosts.Select(host => host.Label));
         Assert.Equal("pw-1", config.FindMysqlTarget("db")!.Password);
         Assert.Equal(("ak-2", "sk-3"), (config.S3!.AccessKey, config.S3.SecretKey));
         Assert.Equal("tk-4", config.FindProject("app")!.Scripts[0].Env["TOKEN"]);
@@ -756,7 +757,7 @@ public sealed class TransferTests : IDisposable
               // comments are not needed on the other PC
               "projectsRoot": {{Json(_old.Files.Root)}},
               "ssh": { "dir": {{Json(_old.SshDir)}} },
-              "hosts": [ { "name": "box", "address": "box.example.com", "user": "me", "key": "spare" },
+              "hosts": [ { "name": "box", "address": "box.example.com", "user": "me", "key": "spare", "label": "prod" },
                          { "name": "github", "kind": "git", "sshAlias": "github.com-me", "address": "github.com", "user": "git" } ],
               "mysqlTargets": [ { "name": "db", "container": "db", "mode": "container", "password": "pw-1" } ],
               "s3": { "bucket": "dumps", "accessKey": "ak-2", "secretKey": "sk-3" },

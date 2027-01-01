@@ -21,6 +21,7 @@ export interface SshHostStatus {
   alias: string
   git: boolean
   target: string | null
+  label: string | null
   description: string | null
   problem: string | null
   /** The key it uses, chosen or default. */
@@ -98,6 +99,7 @@ export interface HostForm {
   key: string
   projectsRoot: string
   description: string
+  label: string
   /** Null leaves it as it is stored. */
   notify: NotifyConfig | null
 }
@@ -139,6 +141,8 @@ export function useSshChanges() {
         original === undefined ? api.post<SshStatus>('/ssh/hosts', form) : api.put<SshStatus>(hostPath(original), form),
       onSuccess,
     }),
+    /** The only setting of this PC. */
+    setHostLabel: useMutation({ mutationFn: ({ name, label }: { name: string; label: string }) => api.put<SshStatus>(hostPath(name, 'label'), { label }), onSuccess }),
     removeHost: useMutation({ mutationFn: (name: string) => api.delete<SshStatus>(hostPath(name)), onSuccess }),
     trust: useMutation({
       mutationFn: (scan: HostScan) =>

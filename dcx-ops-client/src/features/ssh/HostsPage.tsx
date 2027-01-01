@@ -17,6 +17,7 @@ import { DcxPanel } from './DcxPanel'
 import { HostDialog } from './HostDialog'
 import { InstallDialog } from './InstallDialog'
 import { KeysPanel } from './KeysPanel'
+import { HostLabel, LocalHost } from './LocalHost'
 import { ResultNote } from './ResultNote'
 import { SetupDialog } from './SetupDialog'
 import { TrustDialog } from './TrustQuestion'
@@ -61,9 +62,12 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
       width: 260,
       render: (host) => (
         <>
-          <Text fz="sm" fw={600}>
-            {host.name}
-          </Text>
+          <Group gap={6}>
+            <Text fz="sm" fw={600}>
+              {host.name}
+            </Text>
+            <HostLabel label={host.label} />
+          </Group>
           <Text c="dimmed" fz="xs">
             {host.description}
           </Text>
@@ -168,6 +172,9 @@ function Setup({ status, hosts }: { status: SshStatus; hosts: HostConfig[] }) {
         actions={<Button onClick={() => setEditing({})}>Add host…</Button>}
       >
         <DataTable columns={columns} rows={status.hosts} rowKey={(host) => host.name} empty="No servers yet." />
+        {hosts.filter(({ kind }) => kind === 'local').map((host) => (
+          <LocalHost key={host.name} host={host} />
+        ))}
       </Panel>
 
       <AliasPanel exampleHost={exampleHost} />
